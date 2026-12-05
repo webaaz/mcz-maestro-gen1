@@ -1,0 +1,189 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "MCZ Maestro stove",
+        "description": "Enter the serial number and MAC from the « REMOTE » section of the Wi-Fi module label.",
+        "data": {
+          "serial": "Serial number (S/N)",
+          "mac": "MAC (REMOTE label)"
+        }
+      }
+    },
+    "error": {
+      "invalid_format": "Invalid serial number or MAC format.",
+      "cannot_connect": "Cannot reach the MCZ cloud.",
+      "no_response": "Connected, but the stove did not answer. Check the serial number and the MAC from the label, and that the stove is online.",
+      "unknown": "Unexpected error."
+    },
+    "abort": {
+      "already_configured": "This stove is already configured."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "stove_state": {
+        "name": "State",
+        "state": {
+          "off": "Off",
+          "checking": "Checking",
+          "cleaning_cold": "Cleaning (cold)",
+          "loading_pellets_cold": "Loading pellets (cold)",
+          "ignition_1_cold": "Ignition 1 (cold)",
+          "ignition_2_cold": "Ignition 2 (cold)",
+          "cleaning_hot": "Cleaning (hot)",
+          "loading_pellets_hot": "Loading pellets (hot)",
+          "ignition_1_hot": "Ignition 1 (hot)",
+          "ignition_2_hot": "Ignition 2 (hot)",
+          "stabilising": "Stabilising",
+          "power_1": "Power 1",
+          "power_2": "Power 2",
+          "power_3": "Power 3",
+          "power_4": "Power 4",
+          "power_5": "Power 5",
+          "diagnostics": "Diagnostics",
+          "on": "On",
+          "extinguishing": "Extinguishing",
+          "cooling": "Cooling",
+          "cleaning_low": "Cleaning (low)",
+          "cleaning_high": "Cleaning (high)",
+          "unlocking_screw": "Unlocking auger",
+          "auto_eco": "Auto eco",
+          "standby": "Standby",
+          "loading_auger": "Loading auger",
+          "alarm_a01": "Alarm A01 – ignition failed",
+          "alarm_a02": "Alarm A02 – no flame",
+          "alarm_a03": "Alarm A03 – tank overheating",
+          "alarm_a04": "Alarm A04 – flue gas too hot",
+          "alarm_a05": "Alarm A05 – flue obstructed / wind",
+          "alarm_a06": "Alarm A06 – poor draught",
+          "alarm_a09": "Alarm A09 – flue gas probe",
+          "alarm_a11": "Alarm A11 – gear motor",
+          "alarm_a12": "Alarm A12 – gear motor controller",
+          "alarm_a13": "Alarm A13 – motherboard temperature",
+          "alarm_a14": "Alarm A14 – Active fault",
+          "alarm_a17": "Alarm A17 – auger jammed",
+          "alarm_a18": "Alarm A18 – water temperature",
+          "alarm_a19": "Alarm A19 – water probe",
+          "alarm_a20": "Alarm A20 – auxiliary probe",
+          "alarm_a21": "Alarm A21 – pressure switch",
+          "alarm_a22": "Alarm A22 – room probe",
+          "alarm_a23": "Alarm A23 – brazier closing",
+          "waiting_safety_alarms": "Waiting for safety alarms",
+          "unknown": "Unknown"
+        }
+      },
+      "ambient_temperature": {
+        "name": "Room temperature"
+      },
+      "target_temperature": {
+        "name": "Target temperature"
+      },
+      "fume_temperature": {
+        "name": "Flue gas temperature"
+      },
+      "power_level": {
+        "name": "Power level"
+      },
+      "fan": {
+        "name": "Room fan",
+        "state": {
+          "off": "Off",
+          "1": "1",
+          "2": "2",
+          "3": "3",
+          "4": "4",
+          "5": "5",
+          "auto": "Auto"
+        }
+      },
+      "operating_hours": {
+        "name": "Operating hours"
+      },
+      "hours_to_service": {
+        "name": "Hours until service"
+      },
+      "ignitions": {
+        "name": "Ignitions"
+      },
+      "board_temperature": {
+        "name": "Board temperature"
+      },
+      "fume_fan_rpm": {
+        "name": "Flue fan speed"
+      },
+      "auger_rpm": {
+        "name": "Auger speed"
+      },
+      "stove_clock": {
+        "name": "Stove clock"
+      },
+      "remote_probe_temperature": {
+        "name": "Remote probe temperature"
+      },
+      "boost_until": {
+        "name": "Boost active until"
+      },
+      "alarm_detail": {
+        "name": "Current alarm"
+      }
+    },
+    "binary_sensor": {
+      "heating": {
+        "name": "Heating"
+      },
+      "alarm": {
+        "name": "Alarm"
+      },
+      "eco_mode": {
+        "name": "Eco mode"
+      },
+      "silent_mode": {
+        "name": "Silent mode"
+      },
+      "chrono": {
+        "name": "Chrono"
+      },
+      "dynamic_mode": {
+        "name": "Dynamic mode"
+      },
+      "summer_mode": {
+        "name": "Summer mode"
+      },
+      "igniter": {
+        "name": "Igniter"
+      },
+      "connectivity": {
+        "name": "Connection"
+      },
+      "remote_probe_problem": {
+        "name": "Remote probe"
+      }
+    },
+    "button": {
+      "boost": {
+        "name": "Boost"
+      },
+      "reset_alarm": {
+        "name": "Reset alarm"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options",
+        "description": "Intervals between two stove reads, in seconds (60–7200; defaults 300 s on, 1800 s off). Zone thermometers: if set, the thermostat regulates on their average and slowly corrects the stove setpoint (at most every 15 min).",
+        "data": {
+          "scan_interval": "Interval when the stove is on (s)",
+          "scan_interval_off": "Interval when the stove is off (s)",
+          "temperature_sensors": "Heated-zone thermometers",
+          "min_restart_delay": "Minimum delay before restarting after a shutdown (min, 0 = none)",
+          "overheat_margin": "Comfort cut-off: degrees above target (°C, 0 = off)",
+          "overheat_delay": "Comfort cut-off: overshoot duration (min)",
+          "boost_delta": "Boost: degrees added to the target (°C)"
+        }
+      }
+    }
+  }
+}

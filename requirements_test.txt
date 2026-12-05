@@ -1,0 +1,2 @@
+pytest-homeassistant-custom-component==0.13.375
+websockets==15.0.1

@@ -1,0 +1,140 @@
+# MCZ Maestro (1re génération) pour Home Assistant
+
+[English below](#english)
+
+Intégration Home Assistant **non officielle** pour les poêles à granulés MCZ
+équipés du **premier module Wi-Fi Maestro** (appli « MCZ Maestro » /
+« Maestro Upgrade », serveur `app.mcz.it:9000`). Les poêles Maestro+ (2e
+génération) ne sont pas concernés : utilisez plutôt l'intégration `maestro_mcz`.
+
+Testée sur un MCZ Loop Air (Maestro 1).
+
+> ⚠️ **Avertissement.** Projet personnel, sans lien avec MCZ. Le protocole a été
+> reconstitué par la communauté (merci à
+> [Chibald/maestrogateway](https://github.com/Chibald/maestrogateway) et
+> [Alardware/mcz-maestro](https://github.com/Alardware/mcz-maestro)). Un poêle à
+> granulés est un appareil de combustion : utilisez cette intégration à vos
+> risques, ne laissez pas le poêle sans surveillance d'une manière que la notice
+> interdit, et en cas d'alarme de sécurité, suivez la notice et votre technicien.
+
+## Fonctionnalités
+
+- **Lecture** de l'état (allumage, puissance, extinction, veille, alarmes),
+  températures (pièce, fumées, carte), ventilateurs, vis, compteurs (heures,
+  allumages, heures avant entretien), modes (éco, silence, chrono, été…).
+- **Thermostat** `climate` :
+  - Chauffe / Arrêt (Arrêt = interrupteur général : le poêle est coupé et les
+    plannings qui envoient une consigne sont ignorés) ;
+  - consigne 10–30 °C (pas de 0,5) ;
+  - presets **Éco** (mode éco du poêle : il se met en veille à la consigne),
+    **Confort** (chauffe continue) et **Boost** (1 h à puissance 4, puis retour
+    à l'état précédent) ;
+  - **régulation de zone** optionnelle : choisissez un ou plusieurs thermomètres
+    Home Assistant, le thermostat régule sur leur moyenne en corrigeant
+    lentement la consigne envoyée au poêle, et pilote la puissance (1–4) en
+    Confort quand le poêle est en mode manuel ;
+  - démarrage du matin à puissance 3 (4 si la pièce est très en dessous) ;
+  - rallumage automatique quand un planning envoie une consigne avec
+    `hvac_mode: heat`, avec un délai minimal après une extinction ;
+  - coupure de sécurité en Confort si la zone dépasse la consigne.
+- **Alarmes** : capteur « Alarme en cours » avec code (A01…A23), libellé, cause
+  probable et action conseillée (attributs `cause`, `action`, `pellets`…).
+  Le thermostat passe sur Arrêt à chaque alarme.
+- Bouton **Acquitter l'alarme** (A01/A02 seulement), **désactivé par défaut** :
+  la commande n'a pas encore été validée sur un vrai poêle.
+
+## Commandes envoyées au poêle
+
+L'intégration n'écrit que des paramètres d'une liste blanche (`protocol.py`) :
+
+| Paramètre | Rôle | Valeurs |
+|---|---|---|
+| 34 | marche / arrêt | 1 / 40 |
+| 41 | mode éco | 0 / 1 |
+| 42 | consigne | 20–60 (°C × 2) |
+| 36 | puissance | 1–5 |
+| 1 | acquittement d'alarme (non validé) | 255 |
+
+Toute autre écriture est refusée avant l'envoi.
+
+## Installation
+
+**HACS** : ajoutez ce dépôt comme dépôt personnalisé (type « Intégration »),
+installez « MCZ Maestro (1st generation) », puis redémarrez Home Assistant.
+
+**Manuel** : copiez `custom_components/mcz_maestro_gen1` dans
+`/config/custom_components/` et redémarrez.
+
+## Configuration
+
+Paramètres → Appareils et services → Ajouter → « MCZ Maestro ». Il faut :
+
+- le **numéro de série** (S/N) du poêle ;
+- la **MAC de la section « REMOTE »** de l'étiquette du module Wi-Fi (12
+  caractères hexadécimaux). Attention : ce n'est **pas** la MAC réseau que
+  voit votre box.
+
+Options (Configurer) : intervalles de lecture (300 s allumé, 1800 s éteint),
+thermomètres de la zone, délai minimal avant rallumage, coupure de sécurité,
+degrés ajoutés pendant le boost.
+
+Exemples de carte et d'automatisation de notification : dossier
+[`examples/`](examples/).
+
+## Limites
+
+- Passe par le **cloud MCZ** (`app.mcz.it:9000`, socket.io) : sans Internet ou
+  si MCZ coupe ce serveur, plus de lecture ni de commande.
+- Pas de capteur de niveau de granulés sur la plupart des modèles : un réservoir
+  vide se traduit par une alarme A02 (ou A01 à l'allumage).
+- Libellés des entités en français ; traduction anglaise partielle.
+
+## Développement
+
+```bash
+python -m venv .venv && .venv/bin/pip install -r requirements_test.txt
+.venv/bin/pytest -q
+```
+
+`read_info.py` : test de connexion en **lecture seule** (`MCZ_SERIAL` et
+`MCZ_MAC` dans l'environnement ou un fichier `.env`, ignoré par git).
+
+Licence MIT.
+
+---
+
+## English
+
+**Unofficial** Home Assistant integration for MCZ pellet stoves fitted with the
+**first-generation Maestro Wi-Fi module** ("MCZ Maestro" app, server
+`app.mcz.it:9000`). Maestro+ (2nd generation) stoves are not supported: use
+`maestro_mcz` instead. Tested on an MCZ Loop Air.
+
+> ⚠️ **Disclaimer.** Personal project, not affiliated with MCZ. The protocol
+> was reverse-engineered by the community (thanks to Chibald/maestrogateway and
+> Alardware/mcz-maestro). A pellet stove is a combustion appliance: use at your
+> own risk and follow your stove's manual and technician for safety alarms.
+
+**Features**: full status reading; a `climate` thermostat with Heat/Off (Off
+is a master switch), 10–30 °C setpoint, Eco / Comfort / Boost (1 h at power 4)
+presets, optional zone regulation from Home Assistant thermometers (setpoint
+correction plus power control 1–4 in Comfort), morning start at power 3–4,
+automatic relight when a schedule sends `hvac_mode: heat`, overheat cut-off;
+an alarm sensor with code, label, likely cause and advice; an alarm
+acknowledge button (A01/A02 only, **disabled by default, not yet validated**).
+
+**Commands sent**: only whitelisted parameters — 34 on/off (1/40), 41 eco
+(0/1), 42 setpoint (20–60, °C × 2), 36 power (1–5), 1 alarm reset (255,
+unvalidated). Anything else is rejected before sending.
+
+**Install**: HACS custom repository (type Integration), or copy
+`custom_components/mcz_maestro_gen1` to `/config/custom_components/`, then
+restart.
+
+**Setup**: you need the stove **serial number** and the **MAC printed in the
+"REMOTE" section** of the Wi-Fi module label (not the network MAC).
+
+**Limits**: relies on the MCZ cloud; most models have no pellet level sensor
+(an empty hopper shows up as alarm A02/A01); entity names are mainly French.
+
+MIT licence.

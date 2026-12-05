@@ -1,0 +1,47 @@
+"""Fixtures communes. Identifiants FICTIFS uniquement (jamais les vrais)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from custom_components.mcz_maestro_gen1.const import CONF_MAC, CONF_SERIAL, DOMAIN
+from custom_components.mcz_maestro_gen1.protocol import decode_info
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+FAKE_SERIAL = "1234567890123"
+FAKE_MAC = "AABBCCDDEEFF"
+ENTRY_DATA = {CONF_SERIAL: FAKE_SERIAL, CONF_MAC: FAKE_MAC}
+
+
+def load_frame(name: str) -> str:
+    return (FIXTURES / name).read_text().strip()
+
+
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations):
+    yield
+
+
+@pytest.fixture
+def info_frame() -> str:
+    return load_frame("frame_info_power5.txt")
+
+
+@pytest.fixture
+def mock_get_info(info_frame):
+    """Remplace l'appel cloud par la trame enregistrée."""
+    with patch(
+        "custom_components.mcz_maestro_gen1.transport.CloudTransport.async_get_info",
+        autospec=True,
+        return_value=decode_info(info_frame),
+    ) as mock:
+        yield mock
+
+
+@pytest.fixture
+def domain() -> str:
+    return DOMAIN

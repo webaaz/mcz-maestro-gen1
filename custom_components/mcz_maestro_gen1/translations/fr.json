@@ -1,0 +1,189 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Poêle MCZ Maestro",
+        "description": "Saisis le numéro de série et la MAC de la section « REMOTE » de l'étiquette du module Wi-Fi.",
+        "data": {
+          "serial": "Numéro de série (S/N)",
+          "mac": "MAC (étiquette REMOTE)"
+        }
+      }
+    },
+    "error": {
+      "invalid_format": "Format du numéro de série ou de la MAC invalide.",
+      "cannot_connect": "Impossible de joindre le cloud MCZ.",
+      "no_response": "Connecté, mais le poêle n'a pas répondu. Vérifie le numéro de série, la MAC de l'étiquette et que le poêle est en ligne.",
+      "unknown": "Erreur inattendue."
+    },
+    "abort": {
+      "already_configured": "Ce poêle est déjà configuré."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "stove_state": {
+        "name": "État",
+        "state": {
+          "off": "Éteint",
+          "checking": "Contrôle",
+          "cleaning_cold": "Nettoyage (à froid)",
+          "loading_pellets_cold": "Chargement granulés (à froid)",
+          "ignition_1_cold": "Allumage 1 (à froid)",
+          "ignition_2_cold": "Allumage 2 (à froid)",
+          "cleaning_hot": "Nettoyage (à chaud)",
+          "loading_pellets_hot": "Chargement granulés (à chaud)",
+          "ignition_1_hot": "Allumage 1 (à chaud)",
+          "ignition_2_hot": "Allumage 2 (à chaud)",
+          "stabilising": "Stabilisation",
+          "power_1": "Puissance 1",
+          "power_2": "Puissance 2",
+          "power_3": "Puissance 3",
+          "power_4": "Puissance 4",
+          "power_5": "Puissance 5",
+          "diagnostics": "Diagnostic",
+          "on": "Allumé",
+          "extinguishing": "Extinction",
+          "cooling": "Refroidissement",
+          "cleaning_low": "Nettoyage (bas)",
+          "cleaning_high": "Nettoyage (haut)",
+          "unlocking_screw": "Déblocage de la vis",
+          "auto_eco": "Auto éco",
+          "standby": "Veille",
+          "loading_auger": "Chargement de la vis",
+          "alarm_a01": "Alarme A01 – échec d'allumage",
+          "alarm_a02": "Alarme A02 – pas de flamme",
+          "alarm_a03": "Alarme A03 – surchauffe du réservoir",
+          "alarm_a04": "Alarme A04 – fumées trop chaudes",
+          "alarm_a05": "Alarme A05 – conduit obstrué / vent",
+          "alarm_a06": "Alarme A06 – tirage insuffisant",
+          "alarm_a09": "Alarme A09 – sonde de fumées",
+          "alarm_a11": "Alarme A11 – motoréducteur",
+          "alarm_a12": "Alarme A12 – commande du motoréducteur",
+          "alarm_a13": "Alarme A13 – température de la carte",
+          "alarm_a14": "Alarme A14 – défaut Active",
+          "alarm_a17": "Alarme A17 – vis sans fin bloquée",
+          "alarm_a18": "Alarme A18 – température de l'eau",
+          "alarm_a19": "Alarme A19 – sonde d'eau",
+          "alarm_a20": "Alarme A20 – sonde auxiliaire",
+          "alarm_a21": "Alarme A21 – pressostat",
+          "alarm_a22": "Alarme A22 – sonde d'ambiance",
+          "alarm_a23": "Alarme A23 – fermeture du brasero",
+          "waiting_safety_alarms": "Attente des alarmes de sécurité",
+          "unknown": "Inconnu"
+        }
+      },
+      "ambient_temperature": {
+        "name": "Température de la pièce"
+      },
+      "target_temperature": {
+        "name": "Consigne"
+      },
+      "fume_temperature": {
+        "name": "Température des fumées"
+      },
+      "power_level": {
+        "name": "Niveau de puissance"
+      },
+      "fan": {
+        "name": "Ventilateur d'ambiance",
+        "state": {
+          "off": "Arrêt",
+          "1": "1",
+          "2": "2",
+          "3": "3",
+          "4": "4",
+          "5": "5",
+          "auto": "Auto"
+        }
+      },
+      "operating_hours": {
+        "name": "Heures de fonctionnement"
+      },
+      "hours_to_service": {
+        "name": "Heures avant entretien"
+      },
+      "ignitions": {
+        "name": "Nombre d'allumages"
+      },
+      "board_temperature": {
+        "name": "Température de la carte"
+      },
+      "fume_fan_rpm": {
+        "name": "Vitesse de l'extracteur"
+      },
+      "auger_rpm": {
+        "name": "Vitesse de la vis"
+      },
+      "stove_clock": {
+        "name": "Horloge du poêle"
+      },
+      "remote_probe_temperature": {
+        "name": "Sonde de la télécommande"
+      },
+      "boost_until": {
+        "name": "Boost actif jusqu'à"
+      },
+      "alarm_detail": {
+        "name": "Alarme en cours"
+      }
+    },
+    "binary_sensor": {
+      "heating": {
+        "name": "Chauffe"
+      },
+      "alarm": {
+        "name": "Alarme"
+      },
+      "eco_mode": {
+        "name": "Mode éco"
+      },
+      "silent_mode": {
+        "name": "Mode silence"
+      },
+      "chrono": {
+        "name": "Chrono"
+      },
+      "dynamic_mode": {
+        "name": "Mode dynamique"
+      },
+      "summer_mode": {
+        "name": "Mode été"
+      },
+      "igniter": {
+        "name": "Bougie d'allumage"
+      },
+      "connectivity": {
+        "name": "Connexion"
+      },
+      "remote_probe_problem": {
+        "name": "Sonde de la télécommande"
+      }
+    },
+    "button": {
+      "boost": {
+        "name": "Boost"
+      },
+      "reset_alarm": {
+        "name": "Acquitter l'alarme"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Options",
+        "description": "Intervalles entre deux lectures du poêle, en secondes (60 à 7200 ; par défaut 300 s allumé, 1800 s éteint). Thermomètres de la zone : si tu en choisis, le thermostat régule sur leur moyenne et corrige lentement la consigne du poêle (au plus toutes les 15 min).",
+        "data": {
+          "scan_interval": "Intervalle quand le poêle est allumé (s)",
+          "scan_interval_off": "Intervalle quand le poêle est éteint (s)",
+          "temperature_sensors": "Thermomètres de la zone chauffée",
+          "min_restart_delay": "Délai minimal avant rallumage après une extinction (min, 0 = aucun)",
+          "overheat_margin": "Coupure en Confort : dépassement de consigne (°C, 0 = désactivée)",
+          "overheat_delay": "Coupure en Confort : durée du dépassement (min)",
+          "boost_delta": "Boost : degrés ajoutés à la consigne (°C)"
+        }
+      }
+    }
+  }
+}

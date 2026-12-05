@@ -1,0 +1,48 @@
+# Example automation: phone notification when the stove goes into alarm.
+# Replace notify.mobile_app_my_phone and sensor.mcz_stove_current_alarm.
+# The "no alarm" state is "Aucune" in French, "None" in English.
+alias: Stove alarm notifications
+mode: queued
+triggers:
+  - trigger: state
+    entity_id: sensor.mcz_stove_current_alarm
+    not_from: [unavailable, unknown]
+    not_to: [unavailable, unknown, Aucune, None]
+    id: alarm
+  - trigger: state
+    entity_id: sensor.mcz_stove_current_alarm
+    to: [Aucune, None]
+    not_from: [unavailable, unknown]
+    id: cleared
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: alarm
+          - condition: state
+            entity_id: sensor.mcz_stove_current_alarm
+            attribute: pellets
+            state: true
+        sequence:
+          - action: notify.mobile_app_my_phone
+            data:
+              title: "Stove stopped: out of pellets?"
+              message: "{{ trigger.to_state.state }}. {{ state_attr(trigger.entity_id, 'action') }}"
+      - conditions:
+          - condition: trigger
+            id: alarm
+        sequence:
+          - action: notify.mobile_app_my_phone
+            data:
+              title: "Stove alarm"
+              message: >-
+                {{ trigger.to_state.state }}. {{ state_attr(trigger.entity_id, 'cause') }}
+                {{ state_attr(trigger.entity_id, 'action') }}
+      - conditions:
+          - condition: trigger
+            id: cleared
+        sequence:
+          - action: notify.mobile_app_my_phone
+            data:
+              title: "Stove alarm cleared"
+              message: "{{ trigger.from_state.state }}"

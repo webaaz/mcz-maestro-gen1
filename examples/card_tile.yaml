@@ -1,0 +1,23 @@
+# Example dashboard section (built-in Home Assistant cards only).
+# Replace climate.mcz_stove / sensor.mcz_stove_* with your own entity ids.
+type: grid
+cards:
+  - type: tile
+    entity: climate.mcz_stove
+    features_position: bottom
+    features:
+      - type: climate-hvac-modes
+        hvac_modes: [heat, "off"]
+      - type: target-temperature
+      - type: climate-preset-modes
+        style: icons
+        preset_modes: [eco, comfort, boost]
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: sensor.mcz_stove_current_alarm
+        state_not: Aucune   # "None" if Home Assistant runs in English
+    card:
+      type: tile
+      entity: sensor.mcz_stove_current_alarm
+      color: red

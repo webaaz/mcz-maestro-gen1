@@ -1,0 +1,18 @@
+{
+  "entity": {
+    "climate": {
+      "poele": {
+        "state_attributes": {
+          "preset_mode": {
+            "default": "mdi:fire",
+            "state": {
+              "eco": "mdi:briefcase",
+              "comfort": "mdi:sofa",
+              "boost": "mdi:rocket-launch"
+            }
+          }
+        }
+      }
+    }
+  }
+}
