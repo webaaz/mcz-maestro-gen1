@@ -575,6 +575,25 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         )
         self._notify_listeners()
 
+    async def async_control_enabled(self) -> None:
+        """Pilotage rétabli : HA reprend la main tout de suite.
+
+        Renvoie la consigne de HA au poêle et, si le thermostat est sur
+        Chauffe, le rallume (en respectant le délai minimal après une
+        extinction et sans jamais interrompre une extinction en cours).
+        Thermostat sur Arrêt : on ne rallume pas, mais on n'éteint pas non
+        plus un poêle allumé depuis l'appli entre-temps.
+        """
+        self._log("Pilotage par Home Assistant rétabli : HA reprend la main")
+        try:
+            await self.coordinator.async_refresh()
+            if self._enabled and self.target_temperature is not None:
+                await self._async_apply_target(self.target_temperature)
+            await self._async_ensure_running("reprise du pilotage")
+        except HomeAssistantError as err:
+            _LOGGER.warning("Reprise du pilotage du poêle incomplète : %s", err)
+        self._notify_listeners()
+
     async def async_set_temperature(self, **kwargs: Any) -> None:
         self._require_control()
         previous = self.target_temperature

@@ -3,8 +3,8 @@
 Coupé : l'intégration n'envoie plus AUCUNE commande au poêle (ni planning,
 ni régulation, ni boost, ni rallumage) ; elle continue seulement à lire et
 afficher l'état. Le poêle reste tel quel et se pilote avec l'appli MCZ ou
-le panneau. Rallumé : rien n'est envoyé tout de suite ; HA reprend la main
-au prochain créneau du planning ou à la prochaine action.
+le panneau. Rallumé : HA reprend la main tout de suite (consigne renvoyée,
+poêle rallumé si le thermostat est sur Chauffe).
 """
 
 from __future__ import annotations
@@ -49,19 +49,23 @@ class ControlSwitch(MaestroEntity, SwitchEntity, RestoreEntity):
     def icon(self) -> str:
         return "mdi:home-automation" if self.is_on else "mdi:cellphone-cog"
 
-    def _set(self, enabled: bool) -> None:
+    def _set(self, enabled: bool) -> bool:
         if self.coordinator.control_enabled == enabled:
-            return
+            return False
         self.coordinator.control_enabled = enabled
         climate = self.coordinator.climate
         if not enabled and climate is not None:
             climate.async_control_disabled()
         else:
             self.coordinator.async_update_listeners()
+        return True
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        self._set(True)
+        changed = self._set(True)
         self.async_write_ha_state()
+        climate = self.coordinator.climate
+        if changed and climate is not None:
+            await climate.async_control_enabled()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         self._set(False)

@@ -42,8 +42,9 @@ Testée sur un MCZ Loop Air (Maestro 1).
 - Interrupteur **« Pilotage par Home Assistant »** (coupe-circuit) : coupé,
   l'intégration n'envoie plus **aucune** commande au poêle (planning,
   régulation, boost, rallumage) et se contente d'afficher l'état ; on reprend
-  la main avec l'appli MCZ ou le panneau. Rallumé, rien n'est envoyé tout de
-  suite : HA reprend au prochain créneau ou à la prochaine action.
+  la main avec l'appli MCZ ou le panneau. Rallumé, HA reprend la main tout de
+  suite : consigne renvoyée et poêle rallumé si le thermostat est sur Chauffe
+  (délai minimal après extinction respecté).
 - **Alarmes** : capteur « Alarme en cours » avec code (A01…A23), libellé, cause
   probable et action conseillée (attributs `cause`, `action`, `pellets`…).
   Le thermostat passe sur Arrêt à chaque alarme.
@@ -129,8 +130,8 @@ mode, power is never set),
 automatic relight when a schedule sends a setpoint (do not send `hvac_mode`
 from Scheduler), setpoint correction capped at ±2 °C;
 an **"HA control" kill switch** (off = the integration sends nothing at
-all, read-only, the MCZ app is in charge; back on = nothing sent until the
-next schedule slot or action);
+all, read-only, the MCZ app is in charge; back on = control resumes at once:
+target re-sent, stove relit if the thermostat is on Heat);
 an alarm sensor with code, label, likely cause and advice; an alarm
 acknowledge button (A01/A02 only, **disabled by default, not yet validated**).
 

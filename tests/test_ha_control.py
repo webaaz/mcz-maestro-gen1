@@ -118,20 +118,59 @@ async def test_off_cancels_running_boost_without_sending(
     assert stove.sent == []
 
 
-async def test_back_on_sends_nothing_then_commands_work(
+async def test_back_on_relights_and_resends_target_immediately(
     hass: HomeAssistant, mock_get_info, info_frame
 ):
-    _, ids, sw = await _setup(hass, mock_get_info, info_frame)
+    entry, ids, sw = await _setup(hass, mock_get_info, info_frame)
+    entry.runtime_data.min_restart_delay = timedelta(0)
     stove = FakeStove(info_frame, mock_get_info)
     await _switch(hass, sw, False)
+    target = hass.states.get(ids["climate"]).attributes["temperature"]
+    # Pendant la coupure : poêle éteint et consigne changée depuis l'appli.
+    stove.set(code=0, setpoint2=40)
+    await entry.runtime_data.async_refresh()
     with patch(WRITE, side_effect=stove.write):
         await _switch(hass, sw, True)
-        assert stove.sent == []
+    assert (34, 1) in stove.sent  # rallumé tout de suite
+    assert any(p == 42 and v == round(target * 2) for p, v in stove.sent)
+    # Et les commandes refonctionnent.
+    with patch(WRITE, side_effect=stove.write):
         await hass.services.async_call(
             "climate", "set_preset_mode",
-            {"entity_id": ids["climate"], "preset_mode": "eco"}, blocking=True,
+            {"entity_id": ids["climate"], "preset_mode": "comfort"}, blocking=True,
         )
-    assert (41, 1) in stove.sent
+    assert (41, 0) in stove.sent
+
+
+async def test_back_on_with_thermostat_off_sends_nothing(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    entry, ids, sw = await _setup(hass, mock_get_info, info_frame)
+    stove = FakeStove(info_frame, mock_get_info)
+    with patch(WRITE, side_effect=stove.write):
+        await hass.services.async_call(
+            "climate", "set_hvac_mode",
+            {"entity_id": ids["climate"], "hvac_mode": "off"}, blocking=True,
+        )
+    await _switch(hass, sw, False)
+    stove.sent.clear()
+    with patch(WRITE, side_effect=stove.write):
+        await _switch(hass, sw, True)
+    assert stove.sent == []
+
+
+async def test_back_on_respects_restart_delay(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    entry, ids, sw = await _setup(hass, mock_get_info, info_frame)
+    stove = FakeStove(info_frame, mock_get_info)
+    await _switch(hass, sw, False)
+    stove.set(code=0)
+    await entry.runtime_data.async_refresh()  # extinction vue à l'instant
+    with patch(WRITE, side_effect=stove.write):
+        await _switch(hass, sw, True)
+    assert (34, 1) not in stove.sent
+    assert "relight_scheduled_at" in hass.states.get(ids["climate"]).attributes
 
 
 async def test_off_state_survives_restart(
