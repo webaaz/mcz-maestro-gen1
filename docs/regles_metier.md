@@ -342,8 +342,9 @@ Tests : `test_alarms.py::test_alarm_sensor_and_planning_suspended`
 
 - **Étant donné** un boost en cours
 - **Quand** une alarme apparaît
-- **Alors** le boost est annulé, la consigne d'avant est rétablie, le
-  thermostat passe sur Arrêt, et la fin prévue du boost n'envoie rien
+- **Alors** le boost est annulé (le capteur « fin du boost » se vide), la
+  consigne d'avant est rétablie, le thermostat passe sur Arrêt, et la fin
+  prévue du boost n'envoie rien
 
 Tests : `test_boost.py::test_alarm_during_boost_cancels_it`
 

@@ -296,6 +296,9 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
             if self._boost_base is not None and self._zone_mode:
                 self._zone_target = self._boost_base
             self._boost_base = None
+            # Le capteur « fin du boost » peut avoir été mis à jour avant nous
+            # dans ce même cycle : on le rafraîchit juste après.
+            self.hass.loop.call_soon(self._notify_listeners)
         if self._enabled:
             self._enabled = False
             self._log(
