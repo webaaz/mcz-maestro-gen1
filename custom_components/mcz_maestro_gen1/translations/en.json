@@ -179,8 +179,6 @@
           "scan_interval_off": "Interval when the stove is off (s)",
           "temperature_sensors": "Heated-zone thermometers",
           "min_restart_delay": "Minimum delay before restarting after a shutdown (min, 0 = none)",
-          "overheat_margin": "Comfort cut-off: degrees above target (°C, 0 = off)",
-          "overheat_delay": "Comfort cut-off: overshoot duration (min)",
           "boost_delta": "Boost: degrees added to the target (°C)"
         }
       }

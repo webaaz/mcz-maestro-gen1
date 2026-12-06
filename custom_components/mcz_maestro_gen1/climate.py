@@ -11,8 +11,8 @@ Deux façons de mesurer :
 Presets :
 - Éco : Eco stop du poêle (il s'arrête/rallume seul autour de la consigne) ;
 - Confort : le poêle tourne en continu ; sa puissance (1 à 4) est pilotée
-  d'après la zone, un cran au plus par quart d'heure ; coupure de sécurité
-  (Eco stop temporaire) si la zone dépasse nettement la consigne ;
+  d'après la zone, un cran au plus par quart d'heure. Si le mode dynamique
+  du poêle est actif, HA ne corrige plus rien (le poêle module seul) ;
 - Boost : consigne relevée et puissance 4 pour une durée limitée, puis
   retour automatique au mode, à la puissance et à la consigne d'avant (ou à ceux que le planning a fixés entre
   temps).
@@ -21,7 +21,8 @@ Marche/arrêt : le thermostat est l'interrupteur général.
 - Thermostat en Arrêt (choix fait dans HA) : poêle éteint, et le planning ne
   le rallume pas (il peut toujours changer la consigne).
 - Thermostat en Chauffe : à chaque début de créneau du planning (consigne
-  envoyée avec hvac_mode « heat »), si le poêle est éteint, y compris depuis
+  envoyée, sans hvac_mode : Scheduler transforme un hvac_mode « heat » en
+  set_hvac_mode, ce qui annulait l'Arrêt), si le poêle est éteint, y compris depuis
   le panneau ou l'appli, il est rallumé. Le délai minimal après une
   extinction est respecté (rallumage différé), et une extinction en cours
   n'est jamais interrompue. La veille de l'Eco stop n'est pas un arrêt : le
@@ -79,19 +80,14 @@ from .const import (
     BOOST_MINUTES,
     BOOST_POWER,
     CONF_BOOST_DELTA,
-    CONF_OVERHEAT_DELAY,
-    CONF_OVERHEAT_MARGIN,
     CONF_TEMPERATURE_SENSORS,
     DEFAULT_BOOST_DELTA,
-    DEFAULT_OVERHEAT_DELAY,
-    DEFAULT_OVERHEAT_MARGIN,
     DOMAIN,
     MORNING_COLD_GAP,
     MORNING_POWER,
     MORNING_POWER_COLD,
     MORNING_POWER_HOLD,
     MORNING_RAISE_MIN,
-    OVERHEAT_MAX_POWER,
 )
 from .coordinator import MaestroConfigEntry, MaestroCoordinator
 from .entity import MaestroEntity
@@ -124,7 +120,6 @@ ATTR_OFFSET = "regulation_offset"
 ATTR_STOVE_SETPOINT = "stove_setpoint"
 ATTR_STOVE_PROBE = "stove_probe_temperature"
 ATTR_ZONE_SENSORS = "zone_sensors"
-ATTR_OVERHEAT_CUT = "overheat_cut"
 ATTR_BOOST_UNTIL = "boost_until"
 ATTR_BOOST_BASE = "boost_base_target"
 ATTR_BOOST_PREV_ECO = "boost_previous_eco"
@@ -144,10 +139,6 @@ async def async_setup_entry(
 ) -> None:
     opts = entry.options
     climate = MaestroClimate(entry.runtime_data, list(opts.get(CONF_TEMPERATURE_SENSORS, [])))
-    climate.overheat_margin = float(opts.get(CONF_OVERHEAT_MARGIN, DEFAULT_OVERHEAT_MARGIN))
-    climate.overheat_delay = timedelta(
-        minutes=opts.get(CONF_OVERHEAT_DELAY, DEFAULT_OVERHEAT_DELAY)
-    )
     climate.boost_delta = float(opts.get(CONF_BOOST_DELTA, DEFAULT_BOOST_DELTA))
     async_add_entities([climate])
 
@@ -174,11 +165,8 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         self._zone_sensors = zone_sensors
         self._zone_target: float | None = None
         self._offset = 0.0
-        # Coupure de sécurité en Confort (voir _async_check_overheat).
-        self.overheat_margin = DEFAULT_OVERHEAT_MARGIN
-        self.overheat_delay = timedelta(minutes=DEFAULT_OVERHEAT_DELAY)
-        self._overheat_since: datetime | None = None
-        self._overheat_cut = False
+        # Mode dynamique du poêle détecté : la régulation HA se met en retrait.
+        self._dynamic_warned = False
         # Boost (voir async_start_boost).
         self.boost_delta = DEFAULT_BOOST_DELTA
         self.boost_until: datetime | None = None
@@ -234,7 +222,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
             if (t := last.attributes.get(ATTR_TEMPERATURE)) is not None:
                 self._zone_target = float(t)
             self._offset = float(last.attributes.get(ATTR_OFFSET, 0.0))
-            self._overheat_cut = bool(last.attributes.get(ATTR_OVERHEAT_CUT, False))
         if self._zone_target is None:
             self._zone_target = self.coordinator.data.target_temperature
         self.async_on_remove(
@@ -362,6 +349,8 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         self._cancel_relight()
         if not self._enabled or self.is_boosting:
             return None
+        if self.coordinator.data.is_burning:
+            return None  # en chauffe (lecture de moins de 5 min) : rien à faire
         await self.coordinator.async_refresh()  # ne pas décider sur un état vieux de 30 min
         info = self.coordinator.data
         now = dt_util.utcnow()
@@ -389,10 +378,21 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         """
         if self._zone_target is None:
             return
-        if not self.is_boosting:
-            await self._async_check_overheat()
-        info = self.coordinator.data  # relu : la coupure a pu envoyer une commande
-        if not info.is_burning or self._overheat_cut:
+        info = self.coordinator.data
+        if info.dynamic_mode:
+            # Le poêle module lui-même sa puissance : corriger la consigne ou
+            # imposer une puissance se battrait avec lui (incident du 06/12).
+            if not self._dynamic_warned:
+                self._dynamic_warned = True
+                self._log(
+                    "Mode dynamique du poêle actif : régulation de la zone et de la "
+                    "puissance suspendue (le couper dans l'appli ou au poêle)"
+                )
+            return
+        if self._dynamic_warned:
+            self._dynamic_warned = False
+            self._log("Mode dynamique coupé : régulation de la zone reprise")
+        if not info.is_burning:
             return
         if info.eco_mode:
             # Eco stop : le poêle s'arrête/rallume seul autour de la consigne ;
@@ -421,52 +421,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         if power != info.power_level:
             _LOGGER.debug("Puissance %s -> %s (zone %.1f °C)", info.power_level, power, zone)
             await self.coordinator.async_send_command(PARAM_POWER_LEVEL, power)
-
-    async def _async_check_overheat(self) -> None:
-        """Coupure de sécurité en mode Confort.
-
-        Si la zone dépasse la consigne de plus de `overheat_margin` pendant au
-        moins `overheat_delay` alors que le poêle est déjà au ralenti
-        (puissance ≤ 2), on active temporairement l'Eco stop : le poêle
-        s'éteint lui-même puis se rallumera quand la température redescendra.
-        Une fois la zone revenue sous la consigne et le poêle rallumé, on
-        repasse en Confort.
-        """
-        info = self.coordinator.data
-        zone = self._zone_temperature()
-        assert self._zone_target is not None
-        if self._overheat_cut:
-            if zone is not None and zone < self._zone_target and info.is_burning:
-                self._overheat_cut = False
-                self._log(
-                    f"Zone revenue à {zone:.1f} °C : retour en Confort (Eco stop désactivé)"
-                )
-                if info.eco_mode:
-                    await self.coordinator.async_send_command(PARAM_ECO, 0)
-            return
-        if (
-            not self.overheat_margin
-            or info.eco_mode
-            or not info.is_burning
-            or info.power_level > OVERHEAT_MAX_POWER
-            or zone is None
-            or zone <= self._zone_target + self.overheat_margin
-        ):
-            self._overheat_since = None
-            return
-        now = dt_util.utcnow()
-        if self._overheat_since is None:
-            self._overheat_since = now
-        if now - self._overheat_since < self.overheat_delay:
-            return
-        self._overheat_cut = True
-        self._overheat_since = None
-        self._log(
-            f"Zone à {zone:.1f} °C pour une consigne de {self._zone_target:.1f} °C : "
-            "coupure de sécurité (Eco stop activé temporairement)"
-        )
-        await self.coordinator.async_send_command(PARAM_ECO, 1)
-        self.async_write_ha_state()
 
     async def _async_apply_stove_setpoint(self) -> None:
         assert self._zone_target is not None
@@ -511,14 +465,12 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
             base = self.target_temperature
             assert base is not None
             self._boost_base = base
-            self._boost_prev_eco = info.eco_mode and not self._overheat_cut
+            self._boost_prev_eco = info.eco_mode
             self._boost_prev_off = not self._stove_running
             self._boost_prev_enabled = bool(self._enabled)
             self._boost_prev_power = info.power_level
         self._enabled = True
         self._cancel_relight()
-        self._overheat_cut = False
-        self._overheat_since = None
         self._cancel_boost_timer()
         self.boost_until = dt_util.utcnow() + timedelta(minutes=minutes)
         self._boost_unsub = async_track_point_in_utc_time(
@@ -606,8 +558,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
     def preset_mode(self) -> str:
         if self.is_boosting:
             return PRESET_BOOST
-        if self._overheat_cut:
-            return PRESET_COMFORT  # Eco stop temporaire : le choix reste Confort
         return PRESET_ECO if self.coordinator.data.eco_mode else PRESET_COMFORT
 
     @property
@@ -642,7 +592,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
             attrs[ATTR_RELIGHT_AT] = self._relight_at.isoformat()
         if self._zone_mode:
             attrs[ATTR_OFFSET] = self._offset
-            attrs[ATTR_OVERHEAT_CUT] = self._overheat_cut
             attrs[ATTR_ZONE_SENSORS] = self._zone_sensors
         return attrs
 
@@ -677,10 +626,15 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
                 self._boost_base = round(temperature * 2) / 2
                 await self._async_apply_target(self._boost_base + self.boost_delta)
             else:
+                if self._zone_mode and round(temperature * 2) != round((previous or 0) * 2):
+                    # Nouvelle consigne (créneau du planning) : la correction
+                    # accumulée pour l'ancienne n'a plus de sens.
+                    self._offset = 0.0
                 await self._async_apply_target(temperature)
             self.async_write_ha_state()
-        if (mode := kwargs.get(ATTR_HVAC_MODE)) is None:
-            return
+        # Sans hvac_mode (planning) comme avec hvac_mode heat : le poêle doit
+        # être en route si le thermostat est sur Chauffe. En Arrêt, rien.
+        mode = kwargs.get(ATTR_HVAC_MODE)
         if mode == HVACMode.OFF:
             await self.async_set_hvac_mode(HVACMode.OFF)
         elif self.is_boosting:
@@ -694,6 +648,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
                 and temperature is not None
                 and previous is not None
                 and float(temperature) - previous >= MORNING_RAISE_MIN
+                and not self.coordinator.data.dynamic_mode
             ):
                 # Créneau qui remonte nettement la consigne : c'est le matin.
                 await self._async_morning_power(float(temperature))
@@ -732,7 +687,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         if preset_mode == PRESET_BOOST:
             await self.async_start_boost(BOOST_MINUTES)
             return
-        self._overheat_cut = False  # choix explicite : on oublie la coupure auto
         if self.is_boosting:
             # Choisir Éco/Confort pendant un boost le termine, avec ce mode-là.
             self._boost_prev_eco = preset_mode == PRESET_ECO

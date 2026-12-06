@@ -37,10 +37,11 @@ async def _setup(hass, mock_get_info, info_frame, code=11, eco=False):
 
 
 async def _schedule_slot(hass, climate_id, temperature):
-    """Ce qu'envoie un créneau Scheduler."""
+    """Ce qu'envoie un créneau Scheduler (sans hvac_mode depuis la 0.2.1 :
+    Scheduler en ferait un set_hvac_mode qui annulerait l'Arrêt)."""
     await hass.services.async_call(
         "climate", "set_temperature",
-        {"entity_id": climate_id, "temperature": temperature, "hvac_mode": "heat"},
+        {"entity_id": climate_id, "temperature": temperature},
         blocking=True,
     )
 
@@ -283,3 +284,20 @@ async def test_morning_power_skipped_when_thermostat_off(
         await _set_mode(hass, cid, HVACMode.OFF)
         await _schedule_slot(hass, cid, 21)
     assert not any(p == 36 for p, _ in stove.sent)
+
+
+async def test_slot_with_hvac_mode_heat_still_relights(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    """Compatibilité : un créneau qui envoie encore hvac_mode heat rallume aussi."""
+    entry, cid = await _setup(hass, mock_get_info, info_frame)
+    stove = FakeStove(info_frame, mock_get_info, code=11, eco=False)
+    await _observe(entry, stove, 0)
+    entry.runtime_data.last_shutdown -= timedelta(minutes=61)
+    with patch(WRITE, side_effect=stove.write):
+        await hass.services.async_call(
+            "climate", "set_temperature",
+            {"entity_id": cid, "temperature": 21, "hvac_mode": "heat"},
+            blocking=True,
+        )
+    assert (34, 1) in stove.sent

@@ -34,9 +34,14 @@ Testée sur un MCZ Loop Air (Maestro 1).
     lentement la consigne envoyée au poêle, et pilote la puissance (1–4) en
     Confort quand le poêle est en mode manuel ;
   - démarrage du matin à puissance 3 (4 si la pièce est très en dessous) ;
-  - rallumage automatique quand un planning envoie une consigne avec
-    `hvac_mode: heat`, avec un délai minimal après une extinction ;
-  - coupure de sécurité en Confort si la zone dépasse la consigne.
+  - rallumage automatique quand un planning envoie une consigne (thermostat
+    sur Chauffe), avec un délai minimal après une extinction. N'envoyez pas
+    `hvac_mode` dans les créneaux : Scheduler en fait un `set_hvac_mode`
+    qui annulerait un Arrêt volontaire ;
+  - correction de consigne plafonnée à ±2 °C et remise à zéro à chaque
+    nouvelle consigne ;
+  - si le **mode dynamique** du poêle est actif, la régulation de zone et de
+    puissance se suspend (le poêle module seul) et le journal le signale.
 - **Alarmes** : capteur « Alarme en cours » avec code (A01…A23), libellé, cause
   probable et action conseillée (attributs `cause`, `action`, `pellets`…).
   Le thermostat passe sur Arrêt à chaque alarme.
@@ -50,7 +55,7 @@ L'intégration n'écrit que des paramètres d'une liste blanche (`protocol.py`) 
 | Paramètre | Rôle | Valeurs |
 |---|---|---|
 | 34 | marche / arrêt | 1 / 40 |
-| 41 | mode éco | 0 / 1 |
+| 41 | mode éco (preset Éco seulement ; observé : active aussi le mode dynamique) | 0 / 1 |
 | 42 | consigne | 20–60 (°C × 2) |
 | 36 | puissance | 1–5 |
 | 1 | acquittement d'alarme (non validé) | 255 |
@@ -75,8 +80,8 @@ Paramètres → Appareils et services → Ajouter → « MCZ Maestro ». Il faut
   voit votre box.
 
 Options (Configurer) : intervalles de lecture (300 s allumé, 1800 s éteint),
-thermomètres de la zone, délai minimal avant rallumage, coupure de sécurité,
-degrés ajoutés pendant le boost.
+thermomètres de la zone, délai minimal avant rallumage, degrés ajoutés
+pendant le boost.
 
 Exemples de carte et d'automatisation de notification : dossier
 [`examples/`](examples/).
@@ -119,7 +124,9 @@ Licence MIT.
 is a master switch), 10–30 °C setpoint, Eco / Comfort / Boost (1 h at power 4)
 presets, optional zone regulation from Home Assistant thermometers (setpoint
 correction plus power control 1–4 in Comfort), morning start at power 3–4,
-automatic relight when a schedule sends `hvac_mode: heat`, overheat cut-off;
+automatic relight when a schedule sends a setpoint (do not send `hvac_mode`
+from Scheduler), setpoint correction capped at ±2 °C, zone and power
+regulation suspended while the stove's dynamic mode is on;
 an alarm sensor with code, label, likely cause and advice; an alarm
 acknowledge button (A01/A02 only, **disabled by default, not yet validated**).
 

@@ -26,11 +26,6 @@ COMMAND_SETTLE_DELAY: Final = 3  # secondes avant la relecture qui suit une comm
 CONF_TEMPERATURE_SENSORS: Final = "temperature_sensors"
 CONF_MIN_RESTART_DELAY: Final = "min_restart_delay"
 DEFAULT_MIN_RESTART_DELAY: Final = 60  # minutes entre une extinction et un rallumage
-CONF_OVERHEAT_MARGIN: Final = "overheat_margin"
-DEFAULT_OVERHEAT_MARGIN: Final = 1.5  # °C au-dessus de la consigne (0 = désactivé)
-CONF_OVERHEAT_DELAY: Final = "overheat_delay"
-DEFAULT_OVERHEAT_DELAY: Final = 20  # minutes de dépassement avant coupure
-OVERHEAT_MAX_POWER: Final = 2  # coupure seulement si le poêle est déjà au ralenti
 CONF_BOOST_DELTA: Final = "boost_delta"
 DEFAULT_BOOST_DELTA: Final = 2.0  # °C ajoutés à la consigne pendant un boost
 BOOST_MIN_OFFSET: Final = 1.0  # correction minimale pendant un boost (mode zone)

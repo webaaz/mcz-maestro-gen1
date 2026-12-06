@@ -179,8 +179,6 @@
           "scan_interval_off": "Intervalle quand le poêle est éteint (s)",
           "temperature_sensors": "Thermomètres de la zone chauffée",
           "min_restart_delay": "Délai minimal avant rallumage après une extinction (min, 0 = aucun)",
-          "overheat_margin": "Coupure en Confort : dépassement de consigne (°C, 0 = désactivée)",
-          "overheat_delay": "Coupure en Confort : durée du dépassement (min)",
           "boost_delta": "Boost : degrés ajoutés à la consigne (°C)"
         }
       }

@@ -18,9 +18,9 @@ from custom_components.mcz_maestro_gen1.regulation import (
         (0.0, 20.0, 21.0, -0.5),  # trop chaud : -0,5
         (1.0, 20.0, 19.8, 1.0),  # dans la zone morte : inchangé
         (1.0, 20.0, 20.25, 1.0),
-        (4.0, 20.0, 15.0, 4.0),  # borne haute de la correction
-        (-4.0, 20.0, 25.0, -4.0),  # borne basse
-        (4.0, 23.0, 18.0, 3.0),  # anti-emballement : 23 + 3 = 26 max
+        (2.0, 20.0, 15.0, 2.0),  # borne haute de la correction
+        (-2.0, 20.0, 25.0, -2.0),  # borne basse
+        (2.0, 24.5, 18.0, 1.5),  # anti-emballement : 24,5 + 1,5 = 26 max
         (0.0, 24.0, 20.0, 0.5),
         (2.0, 24.0, 20.0, 2.0),  # 24 + 2 = 26 : on n'accumule plus
     ],

@@ -28,8 +28,8 @@ from typing import Final
 REGULATION_INTERVAL: Final = timedelta(minutes=15)
 DEADBAND: Final = 0.3  # °C
 STEP: Final = 0.5  # °C, pas de consigne du poêle
-OFFSET_MIN: Final = -4.0
-OFFSET_MAX: Final = 4.0
+OFFSET_MIN: Final = -2.0
+OFFSET_MAX: Final = 2.0  # +3,5 °C le 06/12 : trop, plafonné
 STOVE_SETPOINT_MIN: Final = 16.0
 STOVE_SETPOINT_MAX: Final = 26.0
 

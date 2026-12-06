@@ -214,107 +214,87 @@ async def _hot_zone(hass, value: str = "23.0"):
     await hass.async_block_till_done()
 
 
-async def test_overheat_cut_after_delay_then_back_to_comfort(
+async def test_hot_zone_never_writes_eco(
     hass: HomeAssistant, mock_get_info, info_frame, freezer
 ):
-    entry, entity_id = await _setup(hass)  # consigne zone 21 °C
-    coordinator = entry.runtime_data
-    mock_get_info.return_value = _burning(info_frame, power=11)  # puissance 1
-    await coordinator.async_refresh()
-    await _hot_zone(hass, "23.0")  # +2 °C > seuil 1,5
+    """Plus de coupure automatique par l'Eco stop (incident du 06/12)."""
+    entry, entity_id = await _setup(hass)
+    mock_get_info.return_value = _burning(info_frame, power=11)
+    await entry.runtime_data.async_refresh()
+    await _hot_zone(hass, "26.0")
+    climate = _entity(hass, entity_id)
+    with patch(WRITE, new_callable=AsyncMock) as write:
+        for _ in range(6):
+            await climate._async_regulate()
+            freezer.tick(timedelta(minutes=15))
+    assert not any(c.args[0] == 41 for c in write.await_args_list)
+    assert "overheat_cut" not in hass.states.get(entity_id).attributes
+
+
+def _dynamic(frame: str, power: int = 15):
+    parts = frame.split("|")
+    parts[1] = f"{power:02x}"
+    parts[29] = f"{power:02x}"
+    parts[22] = "01"
+    return decode_info("|".join(parts))
+
+
+async def test_dynamic_mode_suspends_regulation(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    entry, entity_id = await _setup(hass)
+    mock_get_info.return_value = _dynamic(info_frame, power=15)
+    await entry.runtime_data.async_refresh()
+    await _hot_zone(hass, "18.0")  # zone très froide : sans le garde-fou, +0,5 et puissance
     climate = _entity(hass, entity_id)
     logbook = []
     hass.bus.async_listen("logbook_entry", lambda e: logbook.append(e.data["message"]))
-
     with patch(WRITE, new_callable=AsyncMock) as write:
-        await climate._async_regulate()  # début du dépassement
-        assert not any(c.args[0] == 41 for c in write.await_args_list)
-        freezer.tick(timedelta(minutes=21))
-        mock_get_info.return_value = _burning(info_frame, power=11, eco=True)
         await climate._async_regulate()
-    assert (41, 1) in [c.args for c in write.await_args_list]
-    state = hass.states.get(entity_id)
-    assert state.attributes["overheat_cut"] is True
-    assert state.attributes["preset_mode"] == "comfort"  # le choix reste Confort
+        await climate._async_regulate()
+    write.assert_not_awaited()
+    assert hass.states.get(entity_id).attributes["regulation_offset"] == 0.0
     await hass.async_block_till_done()
-    assert any("coupure de sécurité" in m for m in logbook)
+    assert sum("Mode dynamique du poêle actif" in m for m in logbook) == 1
 
-    # Le poêle s'est éteint puis rallumé, la zone est redescendue sous la consigne.
-    await _hot_zone(hass, "20.5")
-    mock_get_info.return_value = _burning(info_frame, power=11, eco=False)
+    mock_get_info.return_value = _burning(info_frame, power=13)
+    await entry.runtime_data.async_refresh()
     with patch(WRITE, new_callable=AsyncMock) as write:
-        coordinator.data = _burning(info_frame, power=11, eco=True)
         await climate._async_regulate()
-    assert (41, 0) in [c.args for c in write.await_args_list]
-    assert hass.states.get(entity_id).attributes["overheat_cut"] is False
+    assert write.await_args_list  # régulation reprise
     await hass.async_block_till_done()
-    assert any("retour en Confort" in m for m in logbook)
+    assert any("régulation de la zone reprise" in m for m in logbook)
 
 
-async def test_no_overheat_cut_when_stove_not_at_low_power(
-    hass: HomeAssistant, mock_get_info, info_frame, freezer
-):
-    entry, entity_id = await _setup(hass)
-    mock_get_info.return_value = _burning(info_frame, power=14)  # puissance 4
-    await entry.runtime_data.async_refresh()
-    await _hot_zone(hass, "24.0")
-    climate = _entity(hass, entity_id)
-    with patch(WRITE, new_callable=AsyncMock) as write:
-        await climate._async_regulate()
-        freezer.tick(timedelta(minutes=40))
-        await climate._async_regulate()
-    assert not any(c.args[0] == 41 for c in write.await_args_list)
-
-
-async def test_short_overshoot_does_not_cut(
-    hass: HomeAssistant, mock_get_info, info_frame, freezer
-):
-    entry, entity_id = await _setup(hass)
-    mock_get_info.return_value = _burning(info_frame, power=11)
-    await entry.runtime_data.async_refresh()
-    climate = _entity(hass, entity_id)
-    with patch(WRITE, new_callable=AsyncMock) as write:
-        await _hot_zone(hass, "23.0")
-        await climate._async_regulate()
-        freezer.tick(timedelta(minutes=15))
-        await _hot_zone(hass, "21.5")  # redescendu sous le seuil : compteur remis à zéro
-        await climate._async_regulate()
-        freezer.tick(timedelta(minutes=15))
-        await _hot_zone(hass, "23.0")
-        await climate._async_regulate()
-    assert not any(c.args[0] == 41 for c in write.await_args_list)
-
-
-async def test_overheat_cut_disabled_with_zero_margin(
-    hass: HomeAssistant, mock_get_info, info_frame, freezer
-):
-    entry, entity_id = await _setup(hass)
-    mock_get_info.return_value = _burning(info_frame, power=11)
-    await entry.runtime_data.async_refresh()
-    climate = _entity(hass, entity_id)
-    climate.overheat_margin = 0
-    await _hot_zone(hass, "26.0")
-    with patch(WRITE, new_callable=AsyncMock) as write:
-        await climate._async_regulate()
-        freezer.tick(timedelta(minutes=60))
-        await climate._async_regulate()
-    assert not any(c.args[0] == 41 for c in write.await_args_list)
-
-
-async def test_manual_preset_clears_overheat_cut(
+async def test_offset_capped_at_two_degrees(
     hass: HomeAssistant, mock_get_info, info_frame
 ):
-    _, entity_id = await _setup(hass)
+    entry, entity_id = await _setup(hass)
+    mock_get_info.return_value = _burning(info_frame, power=14)
+    await entry.runtime_data.async_refresh()
+    await _hot_zone(hass, "17.0")
     climate = _entity(hass, entity_id)
-    climate._overheat_cut = True
     with patch(WRITE, new_callable=AsyncMock):
+        for _ in range(10):
+            await climate._async_regulate()
+    assert hass.states.get(entity_id).attributes["regulation_offset"] == 2.0
+
+
+async def test_new_target_resets_offset(hass: HomeAssistant, mock_get_info, info_frame):
+    entry, entity_id = await _setup(hass)
+    mock_get_info.return_value = _burning(info_frame, power=14)
+    await entry.runtime_data.async_refresh()
+    climate = _entity(hass, entity_id)
+    climate._offset = 1.5
+    with patch(WRITE, new_callable=AsyncMock) as write:
         await hass.services.async_call(
             CLIMATE_DOMAIN,
-            "set_preset_mode",
-            {ATTR_ENTITY_ID: entity_id, "preset_mode": "eco"},
+            SERVICE_SET_TEMPERATURE,
+            {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: 17},
             blocking=True,
         )
-    assert hass.states.get(entity_id).attributes["overheat_cut"] is False
+    assert hass.states.get(entity_id).attributes["regulation_offset"] == 0.0
+    assert (42, 34) in [c.args for c in write.await_args_list]  # 17 °C sans correction
 
 
 # --- Puissance pilotée par la zone (Confort) ----------------------------------
