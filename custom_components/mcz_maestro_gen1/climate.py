@@ -10,11 +10,11 @@ Deux façons de mesurer :
 
 Presets :
 - Éco : Eco stop du poêle (il s'arrête/rallume seul autour de la consigne) ;
-- Confort : le poêle tourne en continu ; sa puissance (1 à 4) est pilotée
-  d'après la zone, un cran au plus par quart d'heure. Si le mode dynamique
-  du poêle est actif, HA ne corrige plus rien (le poêle module seul) ;
-- Boost : consigne relevée et puissance 4 pour une durée limitée, puis
-  retour automatique au mode, à la puissance et à la consigne d'avant (ou à ceux que le planning a fixés entre
+- Confort : le poêle tourne en continu et choisit lui-même sa puissance
+  (mode dynamique, réglé au poêle) ; HA ne fait que corriger sa consigne
+  d'après la zone. Aucune commande de puissance n'est envoyée ;
+- Boost : consigne relevée pour une durée limitée (le mode dynamique monte
+  la puissance), puis retour automatique au mode et à la consigne d'avant (ou à ceux que le planning a fixés entre
   temps).
 
 Marche/arrêt : le thermostat est l'interrupteur général.
@@ -78,23 +78,16 @@ from .alarms import alarm_info
 from .const import (
     BOOST_MIN_OFFSET,
     BOOST_MINUTES,
-    BOOST_POWER,
     CONF_BOOST_DELTA,
     CONF_TEMPERATURE_SENSORS,
     DEFAULT_BOOST_DELTA,
     DOMAIN,
-    MORNING_COLD_GAP,
-    MORNING_POWER,
-    MORNING_POWER_COLD,
-    MORNING_POWER_HOLD,
-    MORNING_RAISE_MIN,
 )
 from .coordinator import MaestroConfigEntry, MaestroCoordinator
 from .entity import MaestroEntity
 from .protocol import (
     PARAM_ECO,
     PARAM_POWER,
-    PARAM_POWER_LEVEL,
     PARAM_SETPOINT,
     POWER_OFF,
     POWER_ON,
@@ -105,7 +98,6 @@ from .protocol import (
 from .regulation import (
     REGULATION_INTERVAL,
     next_offset,
-    next_power,
     stove_setpoint,
     zone_mean,
 )
@@ -125,7 +117,6 @@ ATTR_BOOST_BASE = "boost_base_target"
 ATTR_BOOST_PREV_ECO = "boost_previous_eco"
 ATTR_BOOST_PREV_OFF = "boost_previous_off"
 ATTR_BOOST_PREV_ENABLED = "boost_previous_thermostat_on"
-ATTR_BOOST_PREV_POWER = "boost_previous_power"
 ATTR_RELIGHT_AT = "relight_scheduled_at"
 
 # Nouvel essai de rallumage quand le poêle est encore en extinction.
@@ -165,8 +156,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         self._zone_sensors = zone_sensors
         self._zone_target: float | None = None
         self._offset = 0.0
-        # Mode dynamique du poêle détecté : la régulation HA se met en retrait.
-        self._dynamic_warned = False
         # Boost (voir async_start_boost).
         self.boost_delta = DEFAULT_BOOST_DELTA
         self.boost_until: datetime | None = None
@@ -174,7 +163,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         self._boost_prev_eco = False
         self._boost_prev_off = False
         self._boost_prev_enabled = True
-        self._boost_prev_power: int | None = None
         self._boost_unsub: CALLBACK_TYPE | None = None
         # Interrupteur général (voir la docstring du module).
         self._enabled: bool | None = None
@@ -182,8 +170,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         self._last_alarm: bool | None = None
         self._relight_at: datetime | None = None
         self._relight_unsub: CALLBACK_TYPE | None = None
-        # Démarrage du matin : la régulation de puissance attend jusque-là.
-        self._power_hold_until: datetime | None = None
 
     # --- Mise en route -------------------------------------------------------
 
@@ -244,8 +230,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         self._boost_prev_eco = bool(attrs.get(ATTR_BOOST_PREV_ECO, False))
         self._boost_prev_off = bool(attrs.get(ATTR_BOOST_PREV_OFF, False))
         self._boost_prev_enabled = bool(attrs.get(ATTR_BOOST_PREV_ENABLED, True))
-        prev_power = attrs.get(ATTR_BOOST_PREV_POWER)
-        self._boost_prev_power = int(prev_power) if prev_power is not None else None
         # Boost encore en cours : on replanifie la fin ; sinon on le termine.
         self._boost_unsub = async_track_point_in_utc_time(
             self.hass,
@@ -379,19 +363,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         if self._zone_target is None:
             return
         info = self.coordinator.data
-        if info.dynamic_mode:
-            # Le poêle module lui-même sa puissance : corriger la consigne ou
-            # imposer une puissance se battrait avec lui (incident du 06/12).
-            if not self._dynamic_warned:
-                self._dynamic_warned = True
-                self._log(
-                    "Mode dynamique du poêle actif : régulation de la zone et de la "
-                    "puissance suspendue (le couper dans l'appli ou au poêle)"
-                )
-            return
-        if self._dynamic_warned:
-            self._dynamic_warned = False
-            self._log("Mode dynamique coupé : régulation de la zone reprise")
         if not info.is_burning:
             return
         if info.eco_mode:
@@ -403,24 +374,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
             return  # aucun thermomètre disponible : on ne touche à rien
         self._offset = next_offset(self._offset, self._zone_target, zone)
         await self._async_apply_stove_setpoint()
-        if not self.is_boosting:
-            await self._async_regulate_power(zone)
         self.async_write_ha_state()
-
-    async def _async_regulate_power(self, zone: float) -> None:
-        """Confort : la puissance suit ce qu'il manque dans la zone (un cran à la fois)."""
-        assert self._zone_target is not None
-        info = self.coordinator.data
-        if not info.is_burning or info.eco_mode:
-            return
-        if self._power_hold_until is not None:
-            if dt_util.utcnow() < self._power_hold_until:
-                return  # démarrage du matin : on laisse chauffer
-            self._power_hold_until = None
-        power = next_power(info.power_level, self._zone_target, zone)
-        if power != info.power_level:
-            _LOGGER.debug("Puissance %s -> %s (zone %.1f °C)", info.power_level, power, zone)
-            await self.coordinator.async_send_command(PARAM_POWER_LEVEL, power)
 
     async def _async_apply_stove_setpoint(self) -> None:
         assert self._zone_target is not None
@@ -449,7 +403,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
     async def async_start_boost(self, minutes: int) -> None:
         """Démarre (ou prolonge) un boost de `minutes` minutes.
 
-        Consigne + boost_delta, puissance 4 (au moins), Eco stop coupé, correction
+        Consigne + boost_delta, Eco stop coupé, correction
         avancée, et
         allumage si le poêle est éteint (demande explicite : passe outre le
         délai anti-rallumage, avec un avertissement). Une extinction en cours
@@ -468,7 +422,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
             self._boost_prev_eco = info.eco_mode
             self._boost_prev_off = not self._stove_running
             self._boost_prev_enabled = bool(self._enabled)
-            self._boost_prev_power = info.power_level
         self._enabled = True
         self._cancel_relight()
         self._cancel_boost_timer()
@@ -486,8 +439,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         await self._async_apply_target(self._boost_base + self.boost_delta)
         if self.coordinator.data.eco_mode:
             await self.coordinator.async_send_command(PARAM_ECO, 0)
-        if self.coordinator.data.power_level < BOOST_POWER:
-            await self.coordinator.async_send_command(PARAM_POWER_LEVEL, BOOST_POWER)
         if self.coordinator.data.is_off:
             if self.coordinator.restart_allowed_at() is not None:
                 self._log(
@@ -510,13 +461,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
             await self._async_apply_target(base)
         if self._boost_prev_eco and not self.coordinator.data.eco_mode:
             await self.coordinator.async_send_command(PARAM_ECO, 1)
-        prev_power, self._boost_prev_power = self._boost_prev_power, None
-        if (
-            prev_power is not None
-            and 1 <= prev_power <= 5
-            and prev_power != self.coordinator.data.power_level
-        ):
-            await self.coordinator.async_send_command(PARAM_POWER_LEVEL, prev_power)
         self._enabled = self._boost_prev_enabled
         if self._boost_prev_off and self._stove_running:
             self.coordinator.last_shutdown = dt_util.utcnow()
@@ -587,7 +531,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
             attrs[ATTR_BOOST_PREV_ECO] = self._boost_prev_eco
             attrs[ATTR_BOOST_PREV_OFF] = self._boost_prev_off
             attrs[ATTR_BOOST_PREV_ENABLED] = self._boost_prev_enabled
-            attrs[ATTR_BOOST_PREV_POWER] = self._boost_prev_power
         if self._relight_at is not None:
             attrs[ATTR_RELIGHT_AT] = self._relight_at.isoformat()
         if self._zone_mode:
@@ -596,25 +539,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         return attrs
 
     # --- Commandes -----------------------------------------------------------
-
-    async def _async_morning_power(self, target: float) -> None:
-        """Démarrage du matin : puissance 3, ou 4 si la zone est très froide.
-
-        En Éco, le poêle garde cette puissance (aussi à ses relances de la
-        journée) ; en Confort, la régulation reprend la main après 30 min.
-        """
-        zone = (
-            self._zone_temperature()
-            if self._zone_mode
-            else self.coordinator.data.ambient_temperature
-        )
-        cold = zone is not None and target - zone > MORNING_COLD_GAP
-        power = MORNING_POWER_COLD if cold else MORNING_POWER
-        self._power_hold_until = dt_util.utcnow() + timedelta(minutes=MORNING_POWER_HOLD)
-        zone_txt = f"zone à {zone:.1f} °C" if zone is not None else "zone inconnue"
-        self._log(f"Démarrage du matin : puissance {power} ({zone_txt}, consigne {target:.1f} °C)")
-        if self.coordinator.data.power_level != power:
-            await self.coordinator.async_send_command(PARAM_POWER_LEVEL, power)
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
         previous = self.target_temperature
@@ -643,15 +567,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
             # Créneau du planning : rallume le poêle s'il a été éteint, sauf si
             # le thermostat est en Arrêt (planning ignoré).
             await self._async_ensure_running("planning")
-            if (
-                self._enabled
-                and temperature is not None
-                and previous is not None
-                and float(temperature) - previous >= MORNING_RAISE_MIN
-                and not self.coordinator.data.dynamic_mode
-            ):
-                # Créneau qui remonte nettement la consigne : c'est le matin.
-                await self._async_morning_power(float(temperature))
             self.async_write_ha_state()
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:

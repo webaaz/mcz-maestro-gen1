@@ -213,76 +213,21 @@ async def test_boost_from_thermostat_off_restores_off(
     assert hass.states.get(cid).state == HVACMode.OFF
 
 
-# --- Démarrage du matin ---------------------------------------------------------
+# --- Puissance : jamais pilotée (mode dynamique du poêle) -----------------------
 
 
-async def _night(hass, entry, cid, stove):
-    """Consigne de nuit 17 °C, poêle en puissance 1."""
+async def test_morning_slot_sends_no_power(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    entry, cid = await _setup(hass, mock_get_info, info_frame)
+    stove = FakeStove(info_frame, mock_get_info, code=11, eco=False, power=1)
+    await entry.runtime_data.async_refresh()
+    hass.states.async_set(ZONE[0], "18.0")
+    hass.states.async_set(ZONE[1], "18.0")
     with patch(WRITE, side_effect=stove.write):
         await _schedule_slot(hass, cid, 17)
-    stove.sent.clear()
-
-
-@pytest.mark.parametrize(("zone", "power"), [("18.0", 4), ("20.0", 3)])
-async def test_morning_slot_starts_at_power_3_or_4(
-    hass: HomeAssistant, mock_get_info, info_frame, zone, power
-):
-    entry, cid = await _setup(hass, mock_get_info, info_frame, eco=True)
-    stove = FakeStove(info_frame, mock_get_info, code=11, eco=True, power=1)
-    await entry.runtime_data.async_refresh()
-    await _night(hass, entry, cid, stove)
-    hass.states.async_set(ZONE[0], zone)
-    hass.states.async_set(ZONE[1], zone)
-    with patch(WRITE, side_effect=stove.write):
-        await _schedule_slot(hass, cid, 21)
-    assert (36, power) in stove.sent
-
-
-async def test_small_change_is_not_a_morning_start(
-    hass: HomeAssistant, mock_get_info, info_frame
-):
-    entry, cid = await _setup(hass, mock_get_info, info_frame)
-    stove = FakeStove(info_frame, mock_get_info, code=11, eco=False, power=1)
-    await entry.runtime_data.async_refresh()
-    with patch(WRITE, side_effect=stove.write):
-        await _schedule_slot(hass, cid, 21.5)  # 21 -> 21,5
-        await _schedule_slot(hass, cid, 17)  # baisse du soir
-    assert not any(p == 36 for p, _ in stove.sent)
-
-
-async def test_morning_power_held_30_min_in_comfort(
-    hass: HomeAssistant, mock_get_info, info_frame, freezer
-):
-    entry, cid = await _setup(hass, mock_get_info, info_frame)
-    stove = FakeStove(info_frame, mock_get_info, code=11, eco=False, power=1)
-    await entry.runtime_data.async_refresh()
-    await _night(hass, entry, cid, stove)
-    with patch(WRITE, side_effect=stove.write):
-        await _schedule_slot(hass, cid, 21)  # zone 20 : puissance 3
-    assert stove.power == 3
-    hass.states.async_set(ZONE[0], "21.0")  # zone atteinte très vite
-    hass.states.async_set(ZONE[1], "21.0")
-    climate = hass.data["climate"].get_entity(cid)
-    stove.sent.clear()
-    with patch(WRITE, side_effect=stove.write):
-        await climate._async_regulate()
-    assert not any(p == 36 for p, _ in stove.sent)  # tenue pendant 30 min
-    freezer.tick(timedelta(minutes=31))
-    with patch(WRITE, side_effect=stove.write):
-        await climate._async_regulate()
-    assert (36, 2) in stove.sent  # puis la régulation redescend d'un cran
-
-
-async def test_morning_power_skipped_when_thermostat_off(
-    hass: HomeAssistant, mock_get_info, info_frame
-):
-    entry, cid = await _setup(hass, mock_get_info, info_frame)
-    stove = FakeStove(info_frame, mock_get_info, code=11, eco=False, power=1)
-    await entry.runtime_data.async_refresh()
-    await _night(hass, entry, cid, stove)
-    with patch(WRITE, side_effect=stove.write):
-        await _set_mode(hass, cid, HVACMode.OFF)
-        await _schedule_slot(hass, cid, 21)
+        await _schedule_slot(hass, cid, 21)  # remontée du matin
+        await hass.data["climate"].get_entity(cid)._async_regulate()
     assert not any(p == 36 for p, _ in stove.sent)
 
 

@@ -30,11 +30,5 @@ CONF_BOOST_DELTA: Final = "boost_delta"
 DEFAULT_BOOST_DELTA: Final = 2.0  # °C ajoutés à la consigne pendant un boost
 BOOST_MIN_OFFSET: Final = 1.0  # correction minimale pendant un boost (mode zone)
 BOOST_MINUTES: Final = 60  # durée fixe d'un boost
-BOOST_POWER: Final = 4  # puissance pendant un boost
 # Démarrage du matin (créneau du planning qui remonte la consigne).
-MORNING_RAISE_MIN: Final = 1.0  # °C : hausse de consigne qui signale le matin
-MORNING_POWER: Final = 3
-MORNING_POWER_COLD: Final = 4  # si la zone est à plus de MORNING_COLD_GAP sous la consigne
-MORNING_COLD_GAP: Final = 1.5
-MORNING_POWER_HOLD: Final = 30  # minutes avant que la régulation reprenne (Confort)
 REMOTE_PROBE_STALE_AFTER: Final = 6  # heures sans variation avant alerte (piles ?)

@@ -239,31 +239,19 @@ def _dynamic(frame: str, power: int = 15):
     return decode_info("|".join(parts))
 
 
-async def test_dynamic_mode_suspends_regulation(
+async def test_dynamic_mode_keeps_setpoint_correction_without_power(
     hass: HomeAssistant, mock_get_info, info_frame
 ):
+    """Mode dynamique (mode normal) : HA corrige la consigne, jamais la puissance."""
     entry, entity_id = await _setup(hass)
-    mock_get_info.return_value = _dynamic(info_frame, power=15)
+    mock_get_info.return_value = _dynamic(info_frame, power=13)
     await entry.runtime_data.async_refresh()
-    await _hot_zone(hass, "18.0")  # zone très froide : sans le garde-fou, +0,5 et puissance
-    climate = _entity(hass, entity_id)
-    logbook = []
-    hass.bus.async_listen("logbook_entry", lambda e: logbook.append(e.data["message"]))
+    await _hot_zone(hass, "18.0")
     with patch(WRITE, new_callable=AsyncMock) as write:
-        await climate._async_regulate()
-        await climate._async_regulate()
-    write.assert_not_awaited()
-    assert hass.states.get(entity_id).attributes["regulation_offset"] == 0.0
-    await hass.async_block_till_done()
-    assert sum("Mode dynamique du poêle actif" in m for m in logbook) == 1
-
-    mock_get_info.return_value = _burning(info_frame, power=13)
-    await entry.runtime_data.async_refresh()
-    with patch(WRITE, new_callable=AsyncMock) as write:
-        await climate._async_regulate()
-    assert write.await_args_list  # régulation reprise
-    await hass.async_block_till_done()
-    assert any("régulation de la zone reprise" in m for m in logbook)
+        await _entity(hass, entity_id)._async_regulate()
+    args = [c.args for c in write.await_args_list]
+    assert (42, 43) in args  # 21 + 0,5 = 21,5 °C
+    assert not any(a[0] == 36 for a in args)
 
 
 async def test_offset_capped_at_two_degrees(
@@ -297,41 +285,3 @@ async def test_new_target_resets_offset(hass: HomeAssistant, mock_get_info, info
     assert (42, 34) in [c.args for c in write.await_args_list]  # 17 °C sans correction
 
 
-# --- Puissance pilotée par la zone (Confort) ----------------------------------
-
-
-async def test_comfort_power_steps_up_when_zone_cold(
-    hass: HomeAssistant, mock_get_info, info_frame
-):
-    entry, entity_id = await _setup(hass)
-    mock_get_info.return_value = _burning(info_frame, power=11)  # puissance 1, Confort
-    await entry.runtime_data.async_refresh()
-    hass.states.async_set(ZONE[0], "19.0")
-    hass.states.async_set(ZONE[1], "19.0")
-    with patch(WRITE, new_callable=AsyncMock) as write:
-        await _entity(hass, entity_id)._async_regulate()
-    assert (36, 2) in [c.args for c in write.await_args_list]
-
-
-async def test_eco_power_is_left_alone(hass: HomeAssistant, mock_get_info, info_frame):
-    entry, entity_id = await _setup(hass)
-    mock_get_info.return_value = _burning(info_frame, power=11, eco=True)
-    await entry.runtime_data.async_refresh()
-    hass.states.async_set(ZONE[0], "18.0")
-    hass.states.async_set(ZONE[1], "18.0")
-    with patch(WRITE, new_callable=AsyncMock) as write:
-        await _entity(hass, entity_id)._async_regulate()
-    assert not any(c.args[0] == 36 for c in write.await_args_list)
-
-
-async def test_power_steps_down_when_zone_reached(
-    hass: HomeAssistant, mock_get_info, info_frame
-):
-    entry, entity_id = await _setup(hass)
-    mock_get_info.return_value = _burning(info_frame, power=14)  # puissance 4
-    await entry.runtime_data.async_refresh()
-    hass.states.async_set(ZONE[0], "21.0")
-    hass.states.async_set(ZONE[1], "21.0")
-    with patch(WRITE, new_callable=AsyncMock) as write:
-        await _entity(hass, entity_id)._async_regulate()
-    assert (36, 3) in [c.args for c in write.await_args_list]

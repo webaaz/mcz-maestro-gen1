@@ -238,7 +238,7 @@ async def test_choosing_comfort_ends_boost_in_comfort(
     assert hass.states.get(ids["climate"]).attributes["preset_mode"] == "comfort"
 
 
-async def test_boost_raises_power_then_restores_it(
+async def test_boost_sends_no_power(
     hass: HomeAssistant, setup, mock_get_info, info_frame, freezer
 ):
     entry, ids = setup
@@ -246,11 +246,7 @@ async def test_boost_raises_power_then_restores_it(
     await entry.runtime_data.async_refresh()
     with patch(WRITE, side_effect=stove.write):
         await _press(hass, ids["boost"])
-    assert (36, 4) in stove.sent
-    stove.sent.clear()
-    with patch(WRITE, side_effect=stove.write):
         freezer.tick(timedelta(minutes=61))
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
-    assert (36, 1) in stove.sent
-    assert stove.power == 1
+    assert not any(p == 36 for p, _ in stove.sent)

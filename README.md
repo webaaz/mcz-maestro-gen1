@@ -27,21 +27,18 @@ Testée sur un MCZ Loop Air (Maestro 1).
     plannings qui envoient une consigne sont ignorés) ;
   - consigne 10–30 °C (pas de 0,5) ;
   - presets **Éco** (mode éco du poêle : il se met en veille à la consigne),
-    **Confort** (chauffe continue) et **Boost** (1 h à puissance 4, puis retour
-    à l'état précédent) ;
+    **Confort** (chauffe continue) et **Boost** (1 h avec consigne relevée,
+    puis retour à l'état précédent) ;
   - **régulation de zone** optionnelle : choisissez un ou plusieurs thermomètres
     Home Assistant, le thermostat régule sur leur moyenne en corrigeant
-    lentement la consigne envoyée au poêle, et pilote la puissance (1–4) en
-    Confort quand le poêle est en mode manuel ;
-  - démarrage du matin à puissance 3 (4 si la pièce est très en dessous) ;
+    lentement la consigne envoyée au poêle. La puissance n'est jamais
+    pilotée : mettez le poêle en **mode dynamique** (il la choisit seul) ;
   - rallumage automatique quand un planning envoie une consigne (thermostat
     sur Chauffe), avec un délai minimal après une extinction. N'envoyez pas
     `hvac_mode` dans les créneaux : Scheduler en fait un `set_hvac_mode`
     qui annulerait un Arrêt volontaire ;
   - correction de consigne plafonnée à ±2 °C et remise à zéro à chaque
-    nouvelle consigne ;
-  - si le **mode dynamique** du poêle est actif, la régulation de zone et de
-    puissance se suspend (le poêle module seul) et le journal le signale.
+    nouvelle consigne.
 - **Alarmes** : capteur « Alarme en cours » avec code (A01…A23), libellé, cause
   probable et action conseillée (attributs `cause`, `action`, `pellets`…).
   Le thermostat passe sur Arrêt à chaque alarme.
@@ -57,7 +54,6 @@ L'intégration n'écrit que des paramètres d'une liste blanche (`protocol.py`) 
 | 34 | marche / arrêt | 1 / 40 |
 | 41 | mode éco (preset Éco seulement ; observé : active aussi le mode dynamique) | 0 / 1 |
 | 42 | consigne | 20–60 (°C × 2) |
-| 36 | puissance | 1–5 |
 | 1 | acquittement d'alarme (non validé) | 255 |
 
 Toute autre écriture est refusée avant l'envoi.
@@ -121,17 +117,17 @@ Licence MIT.
 > own risk and follow your stove's manual and technician for safety alarms.
 
 **Features**: full status reading; a `climate` thermostat with Heat/Off (Off
-is a master switch), 10–30 °C setpoint, Eco / Comfort / Boost (1 h at power 4)
-presets, optional zone regulation from Home Assistant thermometers (setpoint
-correction plus power control 1–4 in Comfort), morning start at power 3–4,
+is a master switch), 10–30 °C setpoint, Eco / Comfort / Boost
+presets (Boost = 1 h raised setpoint), optional zone regulation from Home
+Assistant thermometers (setpoint correction only; keep the stove in dynamic
+mode, power is never set),
 automatic relight when a schedule sends a setpoint (do not send `hvac_mode`
-from Scheduler), setpoint correction capped at ±2 °C, zone and power
-regulation suspended while the stove's dynamic mode is on;
+from Scheduler), setpoint correction capped at ±2 °C;
 an alarm sensor with code, label, likely cause and advice; an alarm
 acknowledge button (A01/A02 only, **disabled by default, not yet validated**).
 
 **Commands sent**: only whitelisted parameters — 34 on/off (1/40), 41 eco
-(0/1), 42 setpoint (20–60, °C × 2), 36 power (1–5), 1 alarm reset (255,
+(0/1), 42 setpoint (20–60, °C × 2), 1 alarm reset (255,
 unvalidated). Anything else is rejected before sending.
 
 **Install**: HACS custom repository (type Integration), or copy
