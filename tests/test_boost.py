@@ -156,7 +156,7 @@ async def test_second_press_stops_boost(hass: HomeAssistant, setup, mock_get_inf
     assert hass.states.get(ids["climate"]).attributes["preset_mode"] == "eco"
 
 
-async def test_boost_turns_on_off_stove_and_turns_it_back_off(
+async def test_boost_relights_stove_and_keeps_it_on_when_thermostat_heats(
     hass: HomeAssistant, setup, mock_get_info, info_frame, freezer
 ):
     entry, ids = setup
@@ -174,7 +174,9 @@ async def test_boost_turns_on_off_stove_and_turns_it_back_off(
         freezer.tick(timedelta(minutes=61))
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
-    assert (34, 40) in stove.sent  # il était éteint avant le boost
+    # Éteint avant le boost (alarme, délai…) mais thermostat sur Chauffe : il
+    # reste allumé (incident du 06/12 : le boost de relance l'avait rééteint).
+    assert (34, 40) not in stove.sent
 
 
 async def test_boost_refused_during_shutdown(

@@ -462,7 +462,9 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         if self._boost_prev_eco and not self.coordinator.data.eco_mode:
             await self.coordinator.async_send_command(PARAM_ECO, 1)
         self._enabled = self._boost_prev_enabled
-        if self._boost_prev_off and self._stove_running:
+        # Éteint avant le boost ET thermostat sur Arrêt : on rééteint. Thermostat
+        # sur Chauffe (poêle éteint par une alarme, un délai…) : il reste en route.
+        if self._boost_prev_off and not self._boost_prev_enabled and self._stove_running:
             self.coordinator.last_shutdown = dt_util.utcnow()
             await self.coordinator.async_send_command(PARAM_POWER, POWER_OFF)
         self._notify_listeners()
