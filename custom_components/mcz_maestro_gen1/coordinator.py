@@ -117,6 +117,21 @@ class MaestroCoordinator(DataUpdateCoordinator[MaestroInfo]):
         # Le prochain rafraîchissement est planifié après ce retour, avec ce
         # nouvel intervalle.
         self.update_interval = self.off_interval if info.is_off else self.active_interval
+        _LOGGER.debug(
+            "Lecture : état %s (%s), consigne %s °C, pièce %s °C, éco %s, "
+            "dynamique %s, puissance %s, sonde %s °C, dernière extinction %s, "
+            "prochaine lecture dans %d s",
+            info.state_code,
+            info.state,
+            info.target_temperature,
+            info.ambient_temperature,
+            "oui" if info.eco_mode else "non",
+            "oui" if info.dynamic_mode else "non",
+            info.power_level,
+            info.remote_probe_temperature,
+            self.last_shutdown.isoformat() if self.last_shutdown else "inconnue",
+            self.update_interval.total_seconds(),
+        )
         return info
 
     async def async_send_command(self, param: int, value: int) -> None:

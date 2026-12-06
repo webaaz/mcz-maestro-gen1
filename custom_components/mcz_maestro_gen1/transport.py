@@ -95,6 +95,7 @@ class CloudTransport(MaestroTransport):
         connected = False
         sent = False
         loop = asyncio.get_running_loop()
+        _LOGGER.debug("Connexion au cloud MCZ pour : %s", request)
         try:
             async with asyncio.timeout(self._timeout) as deadline:
                 async with self._session.ws_connect(self._url, heartbeat=None) as ws:
@@ -119,6 +120,8 @@ class CloudTransport(MaestroTransport):
                             if is_write:
                                 _LOGGER.debug("Commande envoyée au poêle : %s", request)
                                 deadline.reschedule(loop.time() + WRITE_ACK_WAIT)
+                            else:
+                                _LOGGER.debug("Requête envoyée : %s", request)
                             continue
                         if data == "2":  # ping serveur
                             await ws.send_str("3")
@@ -129,13 +132,23 @@ class CloudTransport(MaestroTransport):
                         name, payload = event
                         if name != "rispondo" or not isinstance(payload, dict):
                             continue
-                        if is_write:
-                            return None
+                        # Seule la trame est journalisée : le reste de la
+                        # réponse contient le numéro de série et la MAC.
                         frame = payload.get("stringaRicevuta")
+                        if is_write:
+                            _LOGGER.debug("Accusé de réception du poêle : %s", frame)
+                            return None
                         if isinstance(frame, str) and frame.startswith(frame_type + "|"):
+                            _LOGGER.debug("Trame reçue : %s", frame)
                             return frame
+                        _LOGGER.debug("Trame ignorée : %s", frame)
         except TimeoutError as err:
             if is_write and sent:
+                _LOGGER.debug(
+                    "Commande sans accusé après %s s : considérée comme envoyée, "
+                    "la relecture dira si elle a pris",
+                    WRITE_ACK_WAIT,
+                )
                 return None
             if connected:
                 raise MaestroNoResponseError("le poêle n'a pas répondu") from err

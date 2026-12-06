@@ -417,6 +417,13 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         """
         self._cancel_relight()
         if not self._enabled or self.is_boosting or not self.coordinator.control_enabled:
+            _LOGGER.debug(
+                "Rallumage non demandé (%s) : thermostat %s, boost %s, pilotage %s",
+                reason,
+                "Chauffe" if self._enabled else "Arrêt",
+                "oui" if self.is_boosting else "non",
+                "actif" if self.coordinator.control_enabled else "coupé",
+            )
             return None
         if self.coordinator.data.is_burning:
             return None  # en chauffe (lecture de moins de 5 min) : rien à faire
@@ -426,12 +433,21 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         if info.state_code in (40, 41):  # extinction en cours : jamais interrompue
             when = self.coordinator.restart_allowed_at() or now + RELIGHT_RETRY
         elif not info.is_off:
+            _LOGGER.debug("Pas de rallumage (%s) : poêle en état %s", reason, info.state)
             return None  # déjà en route (ou en alarme : on n'y touche pas)
         elif (when := self.coordinator.restart_allowed_at()) is None:
             self._log(f"Poêle éteint : rallumage ({reason})")
             await self.coordinator.async_send_command(PARAM_POWER, POWER_ON)
             return None
         local = dt_util.as_local(when).strftime("%H:%M")
+        shutdown = self.coordinator.last_shutdown
+        _LOGGER.debug(
+            "Rallumage différé à %s : état %s, dernière extinction %s, délai minimal %d min",
+            local,
+            info.state,
+            dt_util.as_local(shutdown).strftime("%H:%M") if shutdown else "inconnue",
+            self.coordinator.min_restart_delay.total_seconds() // 60,
+        )
         self._log(f"Poêle éteint : rallumage programmé à {local} ({reason})")
         self._schedule_relight(when)
         return when
@@ -445,19 +461,34 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         pendant l'allumage, la veille ou l'extinction, la zone ne reflète pas
         la consigne et corriger ferait dériver la correction.
         """
-        if self._zone_target is None or not self.coordinator.control_enabled:
+        if self._zone_target is None:
+            return
+        if not self.coordinator.control_enabled:
+            _LOGGER.debug("Régulation ignorée : pilotage coupé")
             return
         info = self.coordinator.data
         if not info.is_burning:
+            _LOGGER.debug("Régulation ignorée : poêle pas en chauffe (état %s)", info.state)
             return
         if info.eco_mode:
             # Eco stop : le poêle s'arrête/rallume seul autour de la consigne ;
             # corriger se battrait avec son hystérésis. Correction gelée.
+            _LOGGER.debug("Régulation ignorée : mode éco (correction gelée)")
             return
         zone = self._zone_temperature()
         if zone is None:
+            _LOGGER.debug("Régulation ignorée : aucun thermomètre disponible")
             return  # aucun thermomètre disponible : on ne touche à rien
+        before = self._offset
         self._offset = next_offset(self._offset, self._zone_target, zone)
+        _LOGGER.debug(
+            "Régulation : zone %s °C, voulu %s °C, correction %s → %s, consigne poêle %s °C",
+            zone,
+            self._zone_target,
+            before,
+            self._offset,
+            stove_setpoint(self._zone_target, self._offset),
+        )
         await self._async_apply_stove_setpoint()
         self.async_write_ha_state()
 

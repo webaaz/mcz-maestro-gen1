@@ -119,6 +119,10 @@ python -m venv .venv && .venv/bin/pip install -r requirements_test.txt
 .venv/bin/pytest -q
 ```
 
+**Débogage** : « Activer la journalisation de débogage » sur l'intégration
+détaille les échanges avec le cloud, chaque lecture, chaque pas de
+régulation et chaque décision de rallumage (sans numéro de série ni MAC).
+
 `read_info.py` : test de connexion en **lecture seule** (`MCZ_SERIAL` et
 `MCZ_MAC` dans l'environnement ou un fichier `.env`, ignoré par git).
 

@@ -706,3 +706,26 @@ Tests : `test_ha_control.py::test_slot_refused_during_cut_is_not_replayed_by_the
 
 Tests : `test_init.py::test_remote_probe_alert`,
 `test_init.py::test_frozen_probe_alert_only_while_stove_on`
+
+## 11. Journalisation de débogage
+
+### RM-65 — Mode verbeux pour comprendre chaque décision
+
+- **Étant donné** la journalisation de débogage activée sur l'intégration
+  (Paramètres → Appareils et services → MCZ Maestro)
+- **Quand** l'intégration lit le poêle, lui envoie une commande, fait un pas
+  de régulation ou décide d'un rallumage
+- **Alors** les logs détaillent : l'échange avec le cloud (connexion, requête,
+  trame reçue, accusé ou absence d'accusé), le résumé de chaque lecture (état,
+  consigne, éco, dynamique, puissance, sonde, prochaine lecture), chaque pas
+  de régulation (zone, consigne voulue, correction avant → après) ou la raison
+  pour laquelle il est ignoré, et chaque décision de rallumage (dernière
+  extinction, délai minimal) ; le numéro de série et la MAC n'y apparaissent
+  jamais
+
+Tests : `test_debug_logs.py::test_transport_traces_a_read_without_identifiers`,
+`test_debug_logs.py::test_transport_traces_a_write_and_its_ack`,
+`test_debug_logs.py::test_each_read_is_summarised`,
+`test_debug_logs.py::test_regulation_step_is_explained`,
+`test_debug_logs.py::test_skipped_regulation_says_why`,
+`test_debug_logs.py::test_relight_decision_is_explained`
