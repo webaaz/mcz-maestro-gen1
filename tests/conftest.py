@@ -26,9 +26,19 @@ def auto_enable_custom_integrations(enable_custom_integrations):
     yield
 
 
+def with_dynamic_mode(frame: str, dynamic: bool = True) -> str:
+    """Profil du poêle : dynamique (h18 = h22 = 1) ou manuel (0)."""
+    parts = frame.split("|")
+    parts[18] = parts[22] = "01" if dynamic else "00"
+    return "|".join(parts)
+
+
 @pytest.fixture
 def info_frame() -> str:
-    return load_frame("frame_info_power5.txt")
+    """Trame réelle (puissance 5), poêle en mode dynamique : la configuration
+    que l'intégration impose quand elle pilote. La trame brute, capturée en
+    mode manuel, sert aux tests de décodage."""
+    return with_dynamic_mode(load_frame("frame_info_power5.txt"))
 
 
 @pytest.fixture

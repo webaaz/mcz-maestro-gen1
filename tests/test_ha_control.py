@@ -187,3 +187,26 @@ async def test_restored_offset_is_capped(hass: HomeAssistant, mock_get_info, inf
     mock_restore_cache(hass, [State("climate.poele_mcz", "heat", {"temperature": 21, "regulation_offset": 3.0})])
     await _setup(hass, mock_get_info, info_frame)
     assert hass.states.get("climate.poele_mcz").attributes["regulation_offset"] == 2.0
+
+
+async def test_slot_refused_during_cut_is_not_replayed_by_the_integration(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    """Un créneau pendant la coupure est refusé ; à la reprise, HA renvoie sa
+    consigne d'avant la coupure. Rejouer le créneau en cours est le rôle de
+    l'automatisation de reprise (examples/)."""
+    entry, ids, sw = await _setup(hass, mock_get_info, info_frame)
+    stove = FakeStove(info_frame, mock_get_info)
+    before = hass.states.get(ids["climate"]).attributes["temperature"]
+    await _switch(hass, sw, False)
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            "climate", "set_temperature",
+            {"entity_id": ids["climate"], "temperature": before - 2}, blocking=True,
+        )
+    assert hass.states.get(ids["climate"]).attributes["temperature"] == before
+    stove.set(setpoint2=36)  # Emilia a mis 18 °C dans l'appli
+    await entry.runtime_data.async_refresh()
+    with patch(WRITE, side_effect=stove.write):
+        await _switch(hass, sw, True)
+    assert (42, round(before * 2)) in stove.sent

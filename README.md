@@ -25,16 +25,20 @@ Testée sur un MCZ Loop Air (Maestro 1).
 - **Thermostat** `climate` :
   - Chauffe / Arrêt (Arrêt = interrupteur général : le poêle est coupé et les
     plannings qui envoient une consigne sont ignorés) ;
-  - consigne 10–30 °C (pas de 0,5) ;
+  - consigne 10–30 °C (pas de 0,5), 16–26 °C avec la régulation de zone
+    (la plage que le poêle peut recevoir) ;
   - presets **Éco** (mode éco du poêle : il se met en veille à la consigne),
     **Confort** (chauffe continue) et **Boost** (1 h avec consigne relevée,
     puis retour à l'état précédent) ;
   - **régulation de zone** optionnelle : choisissez un ou plusieurs thermomètres
     Home Assistant, le thermostat régule sur leur moyenne en corrigeant
     lentement la consigne envoyée au poêle. La puissance n'est jamais
-    pilotée : mettez le poêle en **mode dynamique** (il la choisit seul) ;
+    pilotée : c'est le **mode dynamique** du poêle qui la choisit, et
+    l'intégration l'impose quand elle pilote (un poêle repassé en manuel est
+    remis en dynamique, avec un avertissement s'il refuse) ;
   - rallumage automatique quand un planning envoie une consigne (thermostat
-    sur Chauffe), avec un délai minimal après une extinction. N'envoyez pas
+    sur Chauffe), avec un délai minimal après une extinction normale (pas
+    après un arrêt sur alarme), conservé aux redémarrages de HA. N'envoyez pas
     `hvac_mode` dans les créneaux : Scheduler en fait un `set_hvac_mode`
     qui annulerait un Arrêt volontaire ;
   - correction de consigne plafonnée à ±2 °C et remise à zéro à chaque
@@ -44,7 +48,11 @@ Testée sur un MCZ Loop Air (Maestro 1).
   régulation, boost, rallumage) et se contente d'afficher l'état ; on reprend
   la main avec l'appli MCZ ou le panneau. Rallumé, HA reprend la main tout de
   suite : consigne renvoyée et poêle rallumé si le thermostat est sur Chauffe
-  (délai minimal après extinction respecté).
+  (délai minimal après extinction respecté). Exemple d'automatisation qui
+  rejoue aussi le créneau en cours du planning :
+  [`examples/automation_resume_schedule.yaml`](examples/automation_resume_schedule.yaml).
+- Avertissement au journal quand la relecture ne montre pas l'effet d'une
+  commande (consigne, éco, marche/arrêt).
 - **Alarmes** : capteur « Alarme en cours » avec code (A01…A23), libellé, cause
   probable et action conseillée (attributs `cause`, `action`, `pellets`…).
   Le thermostat passe sur Arrêt à chaque alarme.
@@ -60,6 +68,7 @@ L'intégration n'écrit que des paramètres d'une liste blanche (`protocol.py`) 
 | 34 | marche / arrêt | 1 / 40 |
 | 41 | mode éco (preset Éco seulement ; observé : active aussi le mode dynamique) | 0 / 1 |
 | 42 | consigne | 20–60 (°C × 2) |
+| 149 | profil : mode dynamique (observé : écrit par l'appli MCZ) | 1 |
 | 1 | acquittement d'alarme (non validé) | 255 |
 
 Toute autre écriture est refusée avant l'envoi.
@@ -133,7 +142,8 @@ Licence MIT.
 is a master switch), 10–30 °C setpoint, Eco / Comfort / Boost
 presets (Boost = 1 h raised setpoint), optional zone regulation from Home
 Assistant thermometers (setpoint correction only; keep the stove in dynamic
-mode, power is never set),
+mode, power is never set: the integration enforces the stove's dynamic mode
+while in control), 16–26 °C in zone mode,
 automatic relight when a schedule sends a setpoint (do not send `hvac_mode`
 from Scheduler), setpoint correction capped at ±2 °C;
 an **"HA control" kill switch** (off = the integration sends nothing at
@@ -143,7 +153,7 @@ an alarm sensor with code, label, likely cause and advice; an alarm
 acknowledge button (A01/A02 only, **disabled by default, not yet validated**).
 
 **Commands sent**: only whitelisted parameters — 34 on/off (1/40), 41 eco
-(0/1), 42 setpoint (20–60, °C × 2), 1 alarm reset (255,
+(0/1), 42 setpoint (20–60, °C × 2), 149 dynamic mode (1), 1 alarm reset (255,
 unvalidated). Anything else is rejected before sending.
 
 **Business rules**: every expected behaviour is written as Given / When /

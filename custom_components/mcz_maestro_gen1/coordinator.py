@@ -23,7 +23,14 @@ from .const import (
     DEFAULT_SCAN_INTERVAL_OFF,
     DOMAIN,
 )
-from .protocol import MaestroInfo
+from .protocol import (
+    PARAM_ECO,
+    PARAM_POWER,
+    PARAM_SETPOINT,
+    POWER_OFF,
+    POWER_ON,
+    MaestroInfo,
+)
 from .transport import MaestroError, MaestroTransport
 
 _LOGGER = logging.getLogger(__name__)
@@ -88,12 +95,23 @@ class MaestroCoordinator(DataUpdateCoordinator[MaestroInfo]):
         except MaestroError as err:
             raise UpdateFailed(str(err)) from err
         previous = self.data
-        if previous is None or info.remote_probe_temperature != previous.remote_probe_temperature:
-            self.remote_probe_changed_at = dt_util.utcnow()
+        # Sonde figée : seules les heures poêle allumé comptent (une pièce
+        # stable la nuit, poêle éteint, n'est pas une panne).
         if (
+            previous is None
+            or not info.is_heating
+            or info.remote_probe_temperature != previous.remote_probe_temperature
+        ):
+            self.remote_probe_changed_at = dt_util.utcnow()
+        if info.has_alarm:
+            # Arrêt sur alarme, même survenu pendant une extinction : pas de
+            # délai minimal, seules les extinctions normales le lancent (RM-64).
+            self.last_shutdown = None
+        elif (
             info.is_shutting_down_or_off
             and previous is not None
             and not previous.is_shutting_down_or_off
+            and not previous.has_alarm
         ):
             self.last_shutdown = dt_util.utcnow()
         # Le prochain rafraîchissement est planifié après ce retour, avec ce
@@ -111,6 +129,38 @@ class MaestroCoordinator(DataUpdateCoordinator[MaestroInfo]):
             raise HomeAssistantError(f"Commande refusée ou non transmise : {err}") from err
         await asyncio.sleep(self.command_settle_delay)
         await self.async_refresh_after_command()
+        self._check_command_effect(param, value)
+
+    def _check_command_effect(self, param: int, value: int) -> None:
+        """Avertit si la relecture ne montre pas l'effet de la commande.
+
+        Une commande sans accusé est considérée comme partie : c'est ici qu'on
+        voit si le poêle l'a vraiment appliquée. Pas de renvoi automatique.
+        """
+        if not self.last_update_success or self.data is None:
+            return  # relecture impossible : rien à conclure
+        info = self.data
+        if param == PARAM_SETPOINT:
+            applied = round(info.target_temperature * 2) == value
+            what = f"consigne {value / 2:g} °C"
+        elif param == PARAM_ECO:
+            applied = info.eco_mode == bool(value)
+            what = "mode éco " + ("activé" if value else "désactivé")
+        elif param == PARAM_POWER and value == POWER_ON:
+            applied = not info.is_off
+            what = "allumage"
+        elif param == PARAM_POWER and value == POWER_OFF:
+            applied = info.is_shutting_down_or_off
+            what = "extinction"
+        else:
+            return  # mode dynamique : vérifié par le thermostat ; reset : non vérifiable
+        if applied:
+            return
+        message = f"Commande sans effet sur le poêle : {what} (relecture inchangée)"
+        _LOGGER.warning(message)
+        self.hass.bus.async_fire(
+            "logbook_entry", {"name": "Poêle MCZ", "message": message, "domain": DOMAIN}
+        )
 
     def restart_allowed_at(self) -> datetime | None:
         """Heure avant laquelle un rallumage est refusé (None = autorisé)."""

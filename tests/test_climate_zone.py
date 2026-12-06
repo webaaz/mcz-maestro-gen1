@@ -285,3 +285,50 @@ async def test_new_target_resets_offset(hass: HomeAssistant, mock_get_info, info
     assert (42, 34) in [c.args for c in write.await_args_list]  # 17 °C sans correction
 
 
+
+
+
+async def test_zone_thermostat_range_is_stove_range(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    """Mode zone : le thermostat n'accepte que ce que le poêle peut recevoir
+    (16–26 °C). Une consigne de 12 °C est refusée au lieu de chauffer à 16."""
+    from homeassistant.exceptions import ServiceValidationError
+
+    _, entity_id = await _setup(hass)
+    state = hass.states.get(entity_id)
+    assert (state.attributes["min_temp"], state.attributes["max_temp"]) == (16, 26)
+    for temperature in (12.0, 27.0):
+        with patch(WRITE, new_callable=AsyncMock) as write:
+            with pytest.raises(ServiceValidationError):
+                await hass.services.async_call(
+                    CLIMATE_DOMAIN,
+                    SERVICE_SET_TEMPERATURE,
+                    {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: temperature},
+                    blocking=True,
+                )
+        write.assert_not_awaited()
+
+
+async def test_restored_zone_target_is_brought_into_range(
+    hass: HomeAssistant, mock_get_info
+):
+    mock_restore_cache(hass, [State("climate.poele_mcz", "heat", {ATTR_TEMPERATURE: 12.0})])
+    _, entity_id = await _setup(hass)
+    assert hass.states.get(entity_id).attributes[ATTR_TEMPERATURE] == 16.0
+
+
+async def test_boost_target_capped_at_stove_maximum(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    _, entity_id = await _setup(hass)
+    entity = _entity(hass, entity_id)
+    with patch(WRITE, new_callable=AsyncMock):
+        await hass.services.async_call(
+            CLIMATE_DOMAIN,
+            SERVICE_SET_TEMPERATURE,
+            {ATTR_ENTITY_ID: entity_id, ATTR_TEMPERATURE: 25.5},
+            blocking=True,
+        )
+        await entity.async_start_boost(60)
+    assert hass.states.get(entity_id).attributes[ATTR_TEMPERATURE] == 26.0

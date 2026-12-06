@@ -11,7 +11,8 @@ Ce fichier est vérifié par `tests/test_regles_metier.py` :
 - chaque test du dépôt doit être cité par au moins une règle.
 
 Une règle ajoutée sans test, un test renommé ou un test ajouté sans règle font
-échouer la CI.
+échouer la CI. Les identifiants ne changent jamais : une nouvelle règle prend
+le numéro suivant, même si elle est rangée au milieu d'une section.
 
 Vocabulaire :
 
@@ -33,8 +34,8 @@ Vocabulaire :
   (puissance 36 comprise), ou une valeur hors de la plage autorisée
 - **Quand** l'intégration veut l'envoyer
 - **Alors** elle est refusée avant toute connexion au cloud ; seuls passent 34
-  marche/arrêt (1/40), 41 éco (0/1), 42 consigne (20–60) et 1 acquittement
-  (255)
+  marche/arrêt (1/40), 41 éco (0/1), 42 consigne (20–60), 149 profil (1 =
+  mode dynamique, seule valeur permise) et 1 acquittement (255)
 
 Tests : `test_protocol.py::test_unlisted_requests_are_refused`,
 `test_protocol.py::test_whitelisted_writes`,
@@ -58,6 +59,39 @@ Tests : `test_boost.py::test_boost_sends_no_power`,
 `test_master_switch.py::test_morning_slot_sends_no_power`,
 `test_climate_zone.py::test_dynamic_mode_keeps_setpoint_correction_without_power`
 
+### RM-56 — Mode dynamique imposé quand HA pilote
+
+- **Étant donné** le pilotage par Home Assistant actif et aucune alarme en
+  cours, quel que soit l'état du thermostat
+- **Quand** une lecture montre le poêle en mode manuel (puissance réglée
+  depuis l'appli ou le panneau)
+- **Alors** HA le remet en mode dynamique (paramètre 149 = 1) et l'inscrit au
+  journal ; s'il est déjà en dynamique, rien n'est envoyé
+
+Tests : `test_dynamic_mode.py::test_manual_mode_is_switched_back_to_dynamic`,
+`test_dynamic_mode.py::test_dynamic_mode_imposed_even_with_thermostat_off`
+
+### RM-57 — Mode dynamique vérifié
+
+- **Étant donné** HA qui vient de demander le mode dynamique
+- **Quand** la relecture montre le poêle toujours en manuel
+- **Alors** un avertissement est écrit au journal et dans les logs, et HA
+  n'insiste pas aux lectures suivantes, jusqu'à ce que le poêle soit revu en
+  dynamique puis en ressorte
+
+Tests : `test_dynamic_mode.py::test_stove_refusing_dynamic_mode_is_reported_once`
+
+### RM-58 — Mode manuel respecté hors pilotage
+
+- **Étant donné** le coupe-circuit coupé, ou une alarme en cours
+- **Quand** une lecture montre le poêle en mode manuel
+- **Alors** rien n'est envoyé ; à la réactivation du coupe-circuit, le mode
+  dynamique est imposé de nouveau
+
+Tests : `test_dynamic_mode.py::test_dynamic_mode_not_imposed_when_control_off`,
+`test_dynamic_mode.py::test_dynamic_mode_not_imposed_during_alarm`,
+`test_dynamic_mode.py::test_dynamic_mode_imposed_when_control_back_on`
+
 ### RM-04 — Échec d'une commande visible
 
 - **Étant donné** le cloud MCZ qui refuse ou ne transmet pas une commande
@@ -65,6 +99,20 @@ Tests : `test_boost.py::test_boost_sends_no_power`,
 - **Alors** l'action échoue avec un message d'erreur (pas d'échec silencieux)
 
 Tests : `test_climate.py::test_command_failure_raises`
+
+### RM-62 — Effet d'une commande vérifié
+
+- **Étant donné** une consigne, un preset (éco) ou une marche/arrêt envoyé au
+  poêle
+- **Quand** la relecture qui suit ne montre pas l'effet attendu (consigne
+  différente, mode éco inchangé, poêle toujours éteint après un allumage ou
+  toujours en marche après un arrêt)
+- **Alors** un avertissement « commande sans effet » est écrit au journal et
+  dans les logs ; la commande n'est pas renvoyée automatiquement
+
+Tests : `test_command_check.py::test_command_without_effect_is_reported`,
+`test_command_check.py::test_ignition_without_effect_is_reported`,
+`test_command_check.py::test_applied_command_gives_no_warning`
 
 ### RM-05 — Relecture après une commande
 
@@ -210,7 +258,7 @@ Tests : `test_climate.py::test_state_when_heating`,
 
 ### RM-18 — Changement de consigne
 
-- **Étant donné** le thermostat sans zone configurée
+- **Étant donné** le thermostat sans zone configurée (avec zone : RM-63)
 - **Quand** l'utilisateur ou un créneau change la consigne
 - **Alors** elle est envoyée telle quelle si elle est dans 10–30 °C, refusée
   sinon, et rien n'est envoyé si elle ne change pas ; avec `hvac_mode: heat`,
@@ -225,10 +273,20 @@ Tests : `test_climate.py::test_temperature_out_of_range_is_rejected`,
 - **Étant donné** le poêle allumé
 - **Quand** l'utilisateur met le thermostat sur Arrêt
 - **Alors** le poêle est éteint ; remis sur Chauffe, il est rallumé, et rien
-  n'est envoyé s'il tourne déjà
+  n'est envoyé s'il tourne déjà ; tant que le thermostat est sur Arrêt, HA ne
+  rallume jamais le poêle de lui-même (ni planning, ni régulation, ni reprise
+  du pilotage), avec deux exceptions voulues :
+  - un **boost** demandé explicitement allume le poêle, qui est rééteint à la
+    fin du boost (RM-36) ;
+  - un **allumage depuis le panneau ou l'appli** repasse le thermostat sur
+    Chauffe (RM-28)
 
 Tests : `test_climate.py::test_turn_off_and_on`,
-`test_climate.py::test_turn_on_when_already_on_sends_nothing`
+`test_climate.py::test_turn_on_when_already_on_sends_nothing`,
+`test_master_switch.py::test_schedule_ignored_when_thermostat_off`,
+`test_ha_control.py::test_back_on_with_thermostat_off_sends_nothing`,
+`test_master_switch.py::test_boost_from_thermostat_off_restores_off`,
+`test_master_switch.py::test_panel_ignition_switches_thermostat_back_on`
 
 ### RM-20 — Arrêt conservé au redémarrage
 
@@ -271,8 +329,9 @@ Tests : `test_master_switch.py::test_schedule_ignored_when_thermostat_off`
 
 ### RM-24 — Délai minimal avant rallumage
 
-- **Étant donné** une extinction (par HA, le panneau ou l'appli) il y a moins
-  que le délai minimal (60 min par défaut)
+- **Étant donné** une extinction normale (par HA, le panneau ou l'appli ; pas
+  un arrêt sur alarme, voir RM-64) il y a moins que le délai minimal (60 min
+  par défaut)
 - **Quand** un créneau ou l'utilisateur demande la chauffe
 - **Alors** le rallumage est différé à la fin du délai, avec un message
   indiquant l'heure, puis se fait automatiquement
@@ -280,6 +339,19 @@ Tests : `test_master_switch.py::test_schedule_ignored_when_thermostat_off`
 Tests : `test_master_switch.py::test_schedule_relight_waits_for_restart_delay`,
 `test_master_switch.py::test_turning_on_in_ha_during_delay_schedules_relight`,
 `test_climate.py::test_observed_shutdown_blocks_restart`
+
+### RM-64 — Pas de délai minimal après un arrêt sur alarme
+
+- **Étant donné** un poêle arrêté par une alarme, y compris une alarme
+  survenue pendant une extinction en cours
+- **Quand** l'alarme est acquittée puis que la chauffe est demandée (thermostat
+  remis sur Chauffe)
+- **Alors** le poêle est rallumé tout de suite : seules les extinctions
+  normales lancent le délai minimal
+
+Tests : `test_master_switch.py::test_alarm_stop_does_not_start_restart_delay`,
+`test_master_switch.py::test_alarm_during_shutdown_cancels_restart_delay`,
+`test_master_switch.py::test_normal_shutdown_still_starts_restart_delay`
 
 ### RM-25 — Délai minimal désactivable
 
@@ -313,6 +385,25 @@ Tests : `test_master_switch.py::test_eco_stop_standby_is_left_alone`
 - **Alors** le thermostat repasse sur Chauffe
 
 Tests : `test_master_switch.py::test_panel_ignition_switches_thermostat_back_on`
+
+### RM-59 — Rallumage différé conservé au redémarrage
+
+- **Étant donné** un rallumage différé programmé (délai minimal)
+- **Quand** Home Assistant redémarre
+- **Alors** le rallumage est reprogrammé à la même heure ; si cette heure est
+  passée pendant l'arrêt de HA, il se fait dès le redémarrage
+
+Tests : `test_master_switch.py::test_delayed_relight_survives_restart`,
+`test_master_switch.py::test_overdue_relight_happens_at_startup`
+
+### RM-60 — Délai minimal conservé au redémarrage
+
+- **Étant donné** une extinction il y a moins que le délai minimal
+- **Quand** Home Assistant redémarre puis qu'un créneau demande la chauffe
+- **Alors** le délai est toujours compté depuis cette extinction : pas de
+  rallumage avant sa fin
+
+Tests : `test_master_switch.py::test_restart_delay_survives_restart`
 
 ## 6. Alarmes
 
@@ -440,6 +531,21 @@ Tests : `test_climate_zone.py::test_zone_temperature_and_initial_target`,
 
 Tests : `test_climate_zone.py::test_set_target_sends_target_plus_offset`,
 `test_regulation.py::test_stove_setpoint`
+
+### RM-63 — Plage du thermostat en mode zone
+
+- **Étant donné** des thermomètres de zone configurés
+- **Quand** l'utilisateur, un créneau, un boost ou une restauration après
+  redémarrage fixe la consigne
+- **Alors** le thermostat n'accepte que 16–26 °C, la plage que le poêle peut
+  recevoir : une consigne hors plage demandée est refusée sans rien envoyer
+  (pas de « 12 °C » qui chaufferait en réalité à 16 °C) ; une consigne
+  calculée (boost, restauration) est ramenée dans la plage ; sans zone, la
+  plage reste 10–30 °C (RM-18)
+
+Tests : `test_climate_zone.py::test_zone_thermostat_range_is_stove_range`,
+`test_climate_zone.py::test_restored_zone_target_is_brought_into_range`,
+`test_climate_zone.py::test_boost_target_capped_at_stove_maximum`
 
 ### RM-41 — Pas de régulation
 
@@ -573,14 +679,30 @@ Tests : `test_ha_control.py::test_back_on_respects_restart_delay`
 
 Tests : `test_ha_control.py::test_off_state_survives_restart`
 
+### RM-61 — Créneaux pendant la coupure
+
+- **Étant donné** l'interrupteur coupé
+- **Quand** un créneau envoie une consigne, puis que l'interrupteur est
+  rallumé
+- **Alors** le créneau est refusé (la consigne de HA ne bouge pas) et, à la
+  reprise, HA renvoie sa consigne d'avant la coupure, même si elle a été
+  changée dans l'appli entre-temps ; rejouer le créneau en cours est le rôle
+  de l'automatisation de reprise (`examples/automation_resume_schedule.yaml`)
+
+Tests : `test_ha_control.py::test_slot_refused_during_cut_is_not_replayed_by_the_integration`
+
 ## 10. Sonde de la télécommande
 
 ### RM-55 — Alerte sonde figée ou absente
 
 - **Étant donné** la température de la sonde de la télécommande
-- **Quand** elle ne varie plus depuis plus de 6 h, ou qu'elle est absente
-  (valeur 255)
+- **Quand** le poêle est allumé (allumage ou chauffe) et qu'elle n'a pas varié
+  pendant 6 h de fonctionnement, ou qu'elle est absente (valeur 255, à tout
+  moment)
 - **Alors** le capteur « Problème sonde télécommande » s'allume (piles ?) ; il
-  s'éteint dès que la valeur bouge de nouveau
+  s'éteint dès que la valeur bouge de nouveau ou que le poêle s'éteint ; les
+  heures passées poêle éteint ou en veille ne comptent pas (une pièce stable
+  la nuit n'est pas une panne)
 
-Tests : `test_init.py::test_remote_probe_alert`
+Tests : `test_init.py::test_remote_probe_alert`,
+`test_init.py::test_frozen_probe_alert_only_while_stove_on`

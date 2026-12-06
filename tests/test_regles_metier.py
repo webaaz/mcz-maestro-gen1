@@ -48,9 +48,12 @@ def _existing_tests() -> set[tuple[str, str]]:
     return found
 
 
-def test_rule_ids_are_unique_and_sequential():
+def test_rule_ids_are_unique_and_contiguous():
+    """Un identifiant ne change jamais : une nouvelle règle prend le numéro
+    suivant, même rangée au milieu du document."""
     ids = RULE.findall(SPEC.read_text(encoding="utf-8"))
-    assert ids == [f"RM-{n:02d}" for n in range(1, len(ids) + 1)]
+    assert len(ids) == len(set(ids))
+    assert sorted(ids) == [f"RM-{n:02d}" for n in range(1, len(ids) + 1)]
 
 
 def test_every_rule_has_a_test():

@@ -40,6 +40,12 @@ PARAM_ECO = 41  # « Eco stop » : le poêle s'arrête/rallume seul autour de la
 # mais retirée de la liste blanche en 0.2.1 : la puissance est laissée au
 # mode dynamique du poêle, l'intégration ne l'écrit jamais.
 PARAM_POWER_LEVEL = 36
+# Profil du poêle : 1 = mode dynamique (le poêle choisit sa puissance).
+# Écrit par l'appli MCZ pour repasser en dynamique ; validé en réel le
+# 06/12/2026 (trame suivante : profil et mode dynamique à 1). Seul le
+# passage en dynamique est autorisé.
+PARAM_PROFILE = 149
+PROFILE_DYNAMIC = 1
 # Acquittement d'alarme (« Reset_Alarm », valeur 255 d'après maestrogateway).
 # Pas encore validé en réel : bouton désactivé par défaut.
 PARAM_RESET_ALARM = 1
@@ -54,6 +60,7 @@ WRITE_RULES: dict[int, frozenset[int]] = {
     PARAM_SETPOINT: frozenset(range(int(SETPOINT_MIN * 2), int(SETPOINT_MAX * 2) + 1)),
     PARAM_ECO: frozenset({0, 1}),
     PARAM_RESET_ALARM: frozenset({RESET_ALARM_VALUE}),
+    PARAM_PROFILE: frozenset({PROFILE_DYNAMIC}),
 }
 
 

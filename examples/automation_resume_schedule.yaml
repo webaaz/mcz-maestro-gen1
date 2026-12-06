@@ -1,0 +1,32 @@
+# Reprise du planning quand on rallume « Pilotage par Home Assistant ».
+#
+# Pendant la coupure, les créneaux du planning sont refusés par l'intégration.
+# À la reprise, elle renvoie sa consigne d'avant la coupure et rallume le
+# poêle si le thermostat est sur Chauffe ; cette automatisation rejoue en plus
+# le créneau en cours du planning Scheduler (consigne de l'heure actuelle).
+#
+# Remplacez les entités switch.schedule_… par vos plannings Scheduler du
+# poêle, et l'interrupteur par le vôtre.
+alias: Poêle — reprise du planning au rallumage du pilotage HA
+mode: single
+triggers:
+  - trigger: state
+    entity_id: switch.poele_mcz_pilotage_par_home_assistant
+    from: "off"
+    to: "on"
+actions:
+  - repeat:
+      for_each:
+        - switch.schedule_poele_semaine
+        - switch.schedule_poele_week_end
+      sequence:
+        - if:
+            - condition: state
+              entity_id: "{{ repeat.item }}"
+              state: "on"
+            - condition: template
+              value_template: "{{ state_attr(repeat.item, 'current_slot') is not none }}"
+          then:
+            - action: scheduler.run_action
+              data:
+                entity_id: "{{ repeat.item }}"

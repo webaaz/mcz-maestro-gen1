@@ -194,3 +194,35 @@ async def test_remote_probe_alert(hass: HomeAssistant, mock_get_info, info_frame
     state = _state(hass, "binary_sensor", "remote_probe_problem")
     assert state.state == "on"
     assert state.attributes["reason"] == "absente"
+
+
+async def test_frozen_probe_alert_only_while_stove_on(
+    hass: HomeAssistant, mock_get_info, info_frame, freezer
+):
+    """Pièce stable la nuit, poêle éteint : sonde immobile, ce n'est pas une
+    panne. Les 6 h ne comptent que poêle allumé."""
+    entry = await _setup(hass)
+    coordinator = entry.runtime_data
+    mock_get_info.return_value = _with_state(info_frame, 0)
+    for _ in range(4):  # 8 h éteint, valeur figée
+        freezer.tick(timedelta(hours=2))
+        await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert _state(hass, "binary_sensor", "remote_probe_problem").state == "off"
+
+    # Allumé : il faut 6 h figées en chauffe, pas les 8 h de la nuit.
+    mock_get_info.return_value = _with_state(info_frame, 15)
+    freezer.tick(timedelta(hours=1))
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert _state(hass, "binary_sensor", "remote_probe_problem").state == "off"
+    freezer.tick(timedelta(hours=6))
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert _state(hass, "binary_sensor", "remote_probe_problem").state == "on"
+
+    # Éteint de nouveau : plus d'alerte.
+    mock_get_info.return_value = _with_state(info_frame, 0)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert _state(hass, "binary_sensor", "remote_probe_problem").state == "off"

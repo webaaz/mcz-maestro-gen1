@@ -22,8 +22,8 @@ from custom_components.mcz_maestro_gen1.protocol import (
 from .conftest import FAKE_MAC, FAKE_SERIAL, load_frame
 
 
-def test_decode_real_info_frame(info_frame):
-    info = decode_info(info_frame)
+def test_decode_real_info_frame():
+    info = decode_info(load_frame("frame_info_power5.txt"))
     assert info.state_code == 15
     assert info.state == "power_5"
     assert info.is_heating and not info.has_alarm
@@ -93,6 +93,8 @@ def test_events_roundtrip():
         "C|WriteParametri|36|1",
         "C|WriteParametri|1|0",  # reset alarme : seule la valeur 255 est permise
         "C|WriteParametri|41|2",  # Eco : 0 ou 1
+        "C|WriteParametri|149|0",  # profil : seul le passage en dynamique (1)
+        "C|WriteParametri|149|2",
         "C|WriteParametri|34|01",  # forme non canonique
         "C|SalvaDataOra|051220261000",
         "anything",
@@ -120,6 +122,7 @@ def test_parse_event_rejects_garbage():
         (42, 41, "C|WriteParametri|42|41"),
         (41, 1, "C|WriteParametri|41|1"),
         (41, 0, "C|WriteParametri|41|0"),
+        (149, 1, "C|WriteParametri|149|1"),
     ],
 )
 def test_whitelisted_writes(param, value, expected):

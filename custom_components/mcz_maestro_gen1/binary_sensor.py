@@ -111,7 +111,8 @@ class MaestroConnectivity(MaestroEntity, BinarySensorEntity):
 
 
 class RemoteProbeProblem(MaestroEntity, BinarySensorEntity):
-    """Alerte si la sonde de la télécommande disparaît ou ne varie plus (piles ?).
+    """Alerte si la sonde de la télécommande disparaît, ou ne varie plus
+    pendant 6 h poêle allumé (piles ?).
 
     Le poêle régule peut-être sur cette sonde : si elle tombe, son
     comportement peut changer. La correction de zone compense, mais il vaut
@@ -130,8 +131,13 @@ class RemoteProbeProblem(MaestroEntity, BinarySensorEntity):
         if self.coordinator.data.remote_probe_temperature is None:
             return True
         changed = self.coordinator.remote_probe_changed_at
-        return changed is not None and dt_util.utcnow() - changed > timedelta(
-            hours=REMOTE_PROBE_STALE_AFTER
+        return (
+            self.coordinator.data.is_heating
+            and changed is not None
+            and dt_util.utcnow() - changed
+            > timedelta(
+                hours=REMOTE_PROBE_STALE_AFTER
+            )
         )
 
     @property

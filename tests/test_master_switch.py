@@ -246,3 +246,100 @@ async def test_slot_with_hvac_mode_heat_still_relights(
             blocking=True,
         )
     assert (34, 1) in stove.sent
+
+
+def _restored_heat(**attrs):
+    return State("climate.poele_mcz", HVACMode.HEAT, {"temperature": 21.0, **attrs})
+
+
+async def test_delayed_relight_survives_restart(
+    hass: HomeAssistant, mock_get_info, info_frame, freezer
+):
+    """Incident du 06/12 : un redémarrage de HA faisait oublier le rallumage."""
+    from homeassistant.util import dt as dt_util
+
+    now = dt_util.utcnow()
+    mock_restore_cache(hass, [_restored_heat(
+        relight_scheduled_at=(now + timedelta(minutes=30)).isoformat(),
+        last_shutdown=(now - timedelta(minutes=30)).isoformat(),
+    )])
+    stove = FakeStove(info_frame, mock_get_info, code=0, eco=False)
+    with patch(WRITE, side_effect=stove.write):
+        entry, cid = await _setup(hass, mock_get_info, info_frame, code=0)
+    assert not any(p == 34 for p, _ in stove.sent)  # toujours dans le délai
+    assert "relight_scheduled_at" in hass.states.get(cid).attributes
+    with patch(WRITE, side_effect=stove.write):
+        freezer.tick(timedelta(minutes=31))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert (34, 1) in stove.sent
+
+
+async def test_overdue_relight_happens_at_startup(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    """HA arrêté à l'heure du rallumage : il se fait dès le redémarrage."""
+    from homeassistant.util import dt as dt_util
+
+    now = dt_util.utcnow()
+    mock_restore_cache(hass, [_restored_heat(
+        relight_scheduled_at=(now - timedelta(minutes=5)).isoformat(),
+        last_shutdown=(now - timedelta(minutes=65)).isoformat(),
+    )])
+    stove = FakeStove(info_frame, mock_get_info, code=0, eco=False)
+    with patch(WRITE, side_effect=stove.write):
+        entry, cid = await _setup(hass, mock_get_info, info_frame, code=0)
+        await hass.async_block_till_done()
+    assert (34, 1) in stove.sent
+
+
+async def test_restart_delay_survives_restart(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    from homeassistant.util import dt as dt_util
+
+    shutdown = dt_util.utcnow() - timedelta(minutes=10)
+    mock_restore_cache(hass, [_restored_heat(last_shutdown=shutdown.isoformat())])
+    stove = FakeStove(info_frame, mock_get_info, code=0, eco=False)
+    with patch(WRITE, side_effect=stove.write):
+        entry, cid = await _setup(hass, mock_get_info, info_frame, code=0)
+        await _schedule_slot(hass, cid, 21)
+    assert not any(p == 34 for p, _ in stove.sent)  # extinction il y a 10 min
+    assert entry.runtime_data.restart_allowed_at() == shutdown + timedelta(minutes=60)
+
+
+async def test_alarm_stop_does_not_start_restart_delay(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    """Arrêt sur alarme (A02, plus de granulés) : une fois le réservoir rempli
+    et l'alarme acquittée, on peut rallumer tout de suite."""
+    entry, cid = await _setup(hass, mock_get_info, info_frame)
+    stove = FakeStove(info_frame, mock_get_info, code=11, eco=False)
+    await _observe(entry, stove, 51)  # A02
+    await _observe(entry, stove, 0)  # acquittée : poêle à l'arrêt
+    assert entry.runtime_data.restart_allowed_at() is None
+    with patch(WRITE, side_effect=stove.write):
+        await _set_mode(hass, cid, HVACMode.HEAT)  # remis sur Chauffe à la main
+    assert (34, 1) in stove.sent
+
+
+async def test_alarm_during_shutdown_cancels_restart_delay(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    entry, cid = await _setup(hass, mock_get_info, info_frame)
+    stove = FakeStove(info_frame, mock_get_info, code=11, eco=False)
+    await _observe(entry, stove, 40)  # extinction…
+    assert entry.runtime_data.restart_allowed_at() is not None
+    await _observe(entry, stove, 51)  # … interrompue par une alarme
+    await _observe(entry, stove, 0)
+    assert entry.runtime_data.restart_allowed_at() is None
+
+
+async def test_normal_shutdown_still_starts_restart_delay(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    entry, cid = await _setup(hass, mock_get_info, info_frame)
+    stove = FakeStove(info_frame, mock_get_info, code=11, eco=False)
+    await _observe(entry, stove, 40)
+    await _observe(entry, stove, 0)
+    assert entry.runtime_data.restart_allowed_at() is not None

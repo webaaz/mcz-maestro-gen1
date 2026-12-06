@@ -33,6 +33,13 @@ Marche/arrêt : le thermostat est l'interrupteur général.
   pour qu'aucun créneau ne rallume un poêle à vérifier (brasero plein de
   granulés après un échec d'allumage…). On le remet en Chauffe à la main.
 La régulation de zone n'allume ni n'éteint jamais le poêle.
+
+Mode dynamique : quand HA pilote (coupe-circuit allumé, pas d'alarme), un
+poêle vu en mode manuel est remis en dynamique (profil 149 = 1) ; s'il refuse,
+avertissement unique, sans insister.
+
+Redémarrage de HA : l'heure de la dernière extinction et un rallumage différé
+sont restaurés (rallumage immédiat si son heure est passée pendant l'arrêt).
 """
 
 from __future__ import annotations
@@ -88,6 +95,8 @@ from .entity import MaestroEntity
 from .protocol import (
     PARAM_ECO,
     PARAM_POWER,
+    PARAM_PROFILE,
+    PROFILE_DYNAMIC,
     PARAM_SETPOINT,
     POWER_OFF,
     POWER_ON,
@@ -99,6 +108,8 @@ from .regulation import (
     OFFSET_MAX,
     OFFSET_MIN,
     REGULATION_INTERVAL,
+    STOVE_SETPOINT_MAX,
+    STOVE_SETPOINT_MIN,
     next_offset,
     stove_setpoint,
     zone_mean,
@@ -120,6 +131,7 @@ ATTR_BOOST_PREV_ECO = "boost_previous_eco"
 ATTR_BOOST_PREV_OFF = "boost_previous_off"
 ATTR_BOOST_PREV_ENABLED = "boost_previous_thermostat_on"
 ATTR_RELIGHT_AT = "relight_scheduled_at"
+ATTR_LAST_SHUTDOWN = "last_shutdown"
 
 # Nouvel essai de rallumage quand le poêle est encore en extinction.
 RELIGHT_RETRY = timedelta(minutes=15)
@@ -142,8 +154,6 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
     _attr_hvac_modes = [HVACMode.HEAT, HVACMode.OFF]
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = 0.5
-    _attr_min_temp = SETPOINT_MIN
-    _attr_max_temp = SETPOINT_MAX
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TURN_ON
@@ -170,10 +180,21 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         self._enabled: bool | None = None
         self._last_running: bool | None = None
         self._last_alarm: bool | None = None
+        self._dynamic_pending = False  # passage en dynamique en cours
+        self._dynamic_refused = False  # le poêle a refusé : on n'insiste pas
         self._relight_at: datetime | None = None
         self._relight_unsub: CALLBACK_TYPE | None = None
 
     # --- Mise en route -------------------------------------------------------
+
+    @property
+    def min_temp(self) -> float:
+        # Mode zone : seulement ce que le poêle peut recevoir (RM-63).
+        return STOVE_SETPOINT_MIN if self._zone_mode else SETPOINT_MIN
+
+    @property
+    def max_temp(self) -> float:
+        return STOVE_SETPOINT_MAX if self._zone_mode else SETPOINT_MAX
 
     @property
     def _zone_mode(self) -> bool:
@@ -202,13 +223,14 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         self._last_alarm = self.coordinator.data.has_alarm
         if last is not None:
             self._restore_boost(last.attributes)
+            self._restore_relight(last.attributes)
         self.async_on_remove(self._cancel_boost_timer)
         self.async_on_remove(self._cancel_relight)
         if not self._zone_mode:
             return
         if last is not None:
             if (t := last.attributes.get(ATTR_TEMPERATURE)) is not None:
-                self._zone_target = float(t)
+                self._zone_target = min(self.max_temp, max(self.min_temp, float(t)))
             # Plafonné : une correction restaurée d'avant la 0.2.1 (±4) dépasserait.
             self._offset = min(OFFSET_MAX, max(OFFSET_MIN, float(last.attributes.get(ATTR_OFFSET, 0.0))))
         if self._zone_target is None:
@@ -221,6 +243,18 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         self.async_on_remove(
             async_track_time_interval(self.hass, self._async_regulate, REGULATION_INTERVAL)
         )
+
+    def _restore_relight(self, attrs: dict[str, Any]) -> None:
+        """Délai minimal et rallumage différé survivent à un redémarrage de HA."""
+        if self.coordinator.last_shutdown is None and (
+            shutdown := dt_util.parse_datetime(str(attrs.get(ATTR_LAST_SHUTDOWN, "")))
+        ):
+            self.coordinator.last_shutdown = shutdown
+        when = dt_util.parse_datetime(str(attrs.get(ATTR_RELIGHT_AT, "")))
+        if when is None or not self._enabled:
+            return
+        # Heure passée pendant l'arrêt de HA : rallumage dès maintenant.
+        self._schedule_relight(max(when, dt_util.utcnow()))
 
     def _restore_boost(self, attrs: dict[str, Any]) -> None:
         until = attrs.get(ATTR_BOOST_UNTIL)
@@ -282,7 +316,52 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
                 "Poêle allumé depuis le panneau ou l'appli : thermostat repassé en Chauffe"
             )
         self._last_running = running
+        self._check_dynamic_mode()
         super()._handle_coordinator_update()
+
+    # --- Mode dynamique --------------------------------------------------------
+
+    @callback
+    def _check_dynamic_mode(self) -> None:
+        """HA ne règle que la consigne : la puissance doit rester au mode
+        dynamique du poêle. Repassé en manuel (appli, panneau), on le remet en
+        dynamique, sauf pilotage coupé ou alarme, et sans insister s'il refuse.
+        """
+        info = self.coordinator.data
+        if info.dynamic_mode:
+            self._dynamic_refused = False
+            return
+        if (
+            not self.coordinator.control_enabled
+            or info.has_alarm
+            or self._dynamic_refused
+            or self._dynamic_pending
+        ):
+            return
+        self._dynamic_pending = True
+        self.hass.async_create_task(self._async_impose_dynamic_mode())
+
+    async def _async_impose_dynamic_mode(self) -> None:
+        try:
+            self._log(
+                "Poêle en mode manuel : retour au mode dynamique (HA règle la "
+                "consigne, le poêle choisit sa puissance)"
+            )
+            try:
+                await self.coordinator.async_send_command(PARAM_PROFILE, PROFILE_DYNAMIC)
+            except HomeAssistantError as err:
+                _LOGGER.warning("Passage du poêle en mode dynamique impossible : %s", err)
+                return
+            if not self.coordinator.data.dynamic_mode:
+                self._dynamic_refused = True
+                message = (
+                    "Le poêle refuse le mode dynamique : il reste en puissance "
+                    "manuelle. Le remettre en dynamique depuis le panneau ou l'appli."
+                )
+                _LOGGER.warning(message)
+                self._log(message)
+        finally:
+            self._dynamic_pending = False
 
     @callback
     def _on_alarm(self) -> None:
@@ -391,7 +470,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
 
     async def _async_apply_target(self, temperature: float) -> None:
         """Applique une consigne (zone ou poêle selon le mode de mesure)."""
-        temperature = min(SETPOINT_MAX, max(SETPOINT_MIN, round(temperature * 2) / 2))
+        temperature = min(self.max_temp, max(self.min_temp, round(temperature * 2) / 2))
         if self._zone_mode:
             self._zone_target = temperature
             await self._async_apply_stove_setpoint()
@@ -540,6 +619,8 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         }
         if (allowed := self.coordinator.restart_allowed_at()) is not None:
             attrs["restart_blocked_until"] = allowed.isoformat()
+        if self.coordinator.last_shutdown is not None:
+            attrs[ATTR_LAST_SHUTDOWN] = self.coordinator.last_shutdown.isoformat()
         if self.boost_until is not None:
             attrs[ATTR_BOOST_UNTIL] = self.boost_until.isoformat()
             attrs[ATTR_BOOST_BASE] = self._boost_base

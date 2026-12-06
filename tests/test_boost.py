@@ -29,8 +29,10 @@ def _info(
     eco: bool = False,
     setpoint2: int | None = None,
     power: int | None = None,
+    dynamic: bool = True,
 ):
     parts = frame.split("|")
+    parts[18] = parts[22] = "01" if dynamic else "00"
     parts[1] = f"{code:02x}"
     if power is not None:
         parts[29] = f"{10 + power:02x}"
@@ -43,24 +45,36 @@ def _info(
 class FakeStove:
     """Poêle simulé : les commandes modifient l'état renvoyé par les lectures."""
 
-    def __init__(self, frame: str, mock_get_info, code=11, eco=True, setpoint2=42, power=1):
+    def __init__(
+        self, frame: str, mock_get_info, code=11, eco=True, setpoint2=42, power=1,
+        dynamic=True, accepts_dynamic=True, ignores=(),
+    ):
+        self.ignores = set(ignores)  # paramètres acceptés mais sans effet
         self.frame, self.mock = frame, mock_get_info
         self.code, self.eco, self.setpoint2, self.power = code, eco, setpoint2, power
+        self.dynamic, self.accepts_dynamic = dynamic, accepts_dynamic
         self.sent: list[tuple[int, int]] = []
         self._publish()
 
     def _publish(self):
         self.mock.side_effect = None
         self.mock.return_value = _info(
-            self.frame, self.code, self.eco, self.setpoint2, power=self.power
+            self.frame, self.code, self.eco, self.setpoint2, power=self.power,
+            dynamic=self.dynamic,
         )
 
     async def write(self, param: int, value: int):
         self.sent.append((param, value))
+        if param in self.ignores:
+            return
         if param == 42:
             self.setpoint2 = value
         elif param == 41:
             self.eco = bool(value)
+            if value:  # observé : l'Eco stop active aussi le mode dynamique
+                self.dynamic = True
+        elif param == 149:
+            self.dynamic = self.dynamic or self.accepts_dynamic
         elif param == 34:
             self.code = 3 if value == 1 else 40
         elif param == 36:
