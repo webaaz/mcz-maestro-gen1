@@ -64,6 +64,13 @@ L'intégration n'écrit que des paramètres d'une liste blanche (`protocol.py`) 
 
 Toute autre écriture est refusée avant l'envoi.
 
+## Règles métier
+
+Le comportement attendu est décrit règle par règle, en **Étant donné / Quand
+/ Alors**, dans [`docs/regles_metier.md`](docs/regles_metier.md). Chaque règle
+cite les tests qui la vérifient, et la CI échoue si une règle n'a pas de test
+ou si un test ne correspond à aucune règle.
+
 ## Installation
 
 **HACS** : ajoutez ce dépôt comme dépôt personnalisé (type « Intégration »),
@@ -138,6 +145,10 @@ acknowledge button (A01/A02 only, **disabled by default, not yet validated**).
 **Commands sent**: only whitelisted parameters — 34 on/off (1/40), 41 eco
 (0/1), 42 setpoint (20–60, °C × 2), 1 alarm reset (255,
 unvalidated). Anything else is rejected before sending.
+
+**Business rules**: every expected behaviour is written as Given / When /
+Then (in French) in [`docs/regles_metier.md`](docs/regles_metier.md), each
+rule listing the tests that check it.
 
 **Install**: HACS custom repository (type Integration), or copy
 `custom_components/mcz_maestro_gen1` to `/config/custom_components/`, then

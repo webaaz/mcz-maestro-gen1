@@ -104,13 +104,18 @@ async def test_options_change_interval(hass: HomeAssistant, mock_get_info):
     assert coordinator.update_interval.total_seconds() == 120  # poêle allumé
 
 
-async def test_options_refuse_below_60s(hass: HomeAssistant, mock_get_info):
+@pytest.mark.parametrize(
+    "intervals",
+    [
+        {"scan_interval": 30, "scan_interval_off": 1800},  # sous 60 s
+        {"scan_interval": 300, "scan_interval_off": 7300},  # au-delà de 2 h
+    ],
+)
+async def test_options_refuse_out_of_range_intervals(hass: HomeAssistant, mock_get_info, intervals):
     entry = await _setup(hass)
     result = await hass.config_entries.options.async_init(entry.entry_id)
     with pytest.raises(vol.Invalid):
-        await hass.config_entries.options.async_configure(
-            result["flow_id"], {"scan_interval": 30, "scan_interval_off": 1800}
-        )
+        await hass.config_entries.options.async_configure(result["flow_id"], intervals)
 
 
 def _with_state(frame: str, code: int):

@@ -89,8 +89,8 @@ def test_events_roundtrip():
         "C|WriteParametri|34|5",  # marche/arrêt : seulement 1 ou 40
         "C|WriteParametri|42|200",  # consigne 100 °C
         "C|WriteParametri|42|10",  # consigne 5 °C
-        "C|WriteParametri|36|6",  # puissance hors plage (1 à 5)
-        "C|WriteParametri|36|0",
+        "C|WriteParametri|36|3",  # puissance : jamais écrite (mode dynamique)
+        "C|WriteParametri|36|1",
         "C|WriteParametri|1|0",  # reset alarme : seule la valeur 255 est permise
         "C|WriteParametri|41|2",  # Eco : 0 ou 1
         "C|WriteParametri|34|01",  # forme non canonique

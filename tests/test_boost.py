@@ -252,3 +252,30 @@ async def test_boost_sends_no_power(
         async_fire_time_changed(hass)
         await hass.async_block_till_done()
     assert not any(p == 36 for p, _ in stove.sent)
+
+
+async def test_alarm_during_boost_cancels_it(
+    hass: HomeAssistant, setup, mock_get_info, info_frame, freezer
+):
+    entry, ids = setup
+    stove = FakeStove(info_frame, mock_get_info, eco=True)
+    with patch(WRITE, side_effect=stove.write):
+        await _press(hass, ids["boost"])
+    assert hass.states.get(ids["climate"]).attributes["preset_mode"] == "boost"
+
+    stove.set(code=51)  # A02 pendant le boost
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    climate = hass.states.get(ids["climate"])
+    assert climate.state == "off"
+    assert climate.attributes["preset_mode"] != "boost"
+    assert climate.attributes["temperature"] == 21.0  # consigne d'avant le boost
+    assert hass.states.get(ids["boost_until"]).state == "unknown"
+
+    # La fin prévue du boost n'envoie plus rien.
+    stove.sent.clear()
+    with patch(WRITE, side_effect=stove.write):
+        freezer.tick(timedelta(minutes=61))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+    assert stove.sent == []

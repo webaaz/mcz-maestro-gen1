@@ -181,3 +181,9 @@ async def test_off_state_survives_restart(
     assert sw == "switch.poele_mcz_ha_control"
     assert hass.states.get(sw).state == "off"
     assert entry.runtime_data.control_enabled is False
+
+
+async def test_restored_offset_is_capped(hass: HomeAssistant, mock_get_info, info_frame):
+    mock_restore_cache(hass, [State("climate.poele_mcz", "heat", {"temperature": 21, "regulation_offset": 3.0})])
+    await _setup(hass, mock_get_info, info_frame)
+    assert hass.states.get("climate.poele_mcz").attributes["regulation_offset"] == 2.0

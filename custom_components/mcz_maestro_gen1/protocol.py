@@ -36,8 +36,9 @@ POWER_ON = 1
 POWER_OFF = 40
 PARAM_SETPOINT = 42  # valeur = consigne °C × 2 (pas de 0,5 °C)
 PARAM_ECO = 41  # « Eco stop » : le poêle s'arrête/rallume seul autour de la consigne
-# Puissance de chauffe (mode manuel) : 1 à 5. Validée en réel le 05/12/2026
-# (1 → 2 → 1 : vis 140 → 249 tr/min en 10 s).
+# Puissance de chauffe (mode manuel) : 1 à 5. Validée en réel le 05/12/2026,
+# mais retirée de la liste blanche en 0.2.1 : la puissance est laissée au
+# mode dynamique du poêle, l'intégration ne l'écrit jamais.
 PARAM_POWER_LEVEL = 36
 # Acquittement d'alarme (« Reset_Alarm », valeur 255 d'après maestrogateway).
 # Pas encore validé en réel : bouton désactivé par défaut.
@@ -52,7 +53,6 @@ WRITE_RULES: dict[int, frozenset[int]] = {
     PARAM_POWER: frozenset({POWER_ON, POWER_OFF}),
     PARAM_SETPOINT: frozenset(range(int(SETPOINT_MIN * 2), int(SETPOINT_MAX * 2) + 1)),
     PARAM_ECO: frozenset({0, 1}),
-    PARAM_POWER_LEVEL: frozenset(range(POWER_LEVEL_MIN, POWER_LEVEL_MAX + 1)),
     PARAM_RESET_ALARM: frozenset({RESET_ALARM_VALUE}),
 }
 

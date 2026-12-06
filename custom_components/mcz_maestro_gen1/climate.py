@@ -96,6 +96,8 @@ from .protocol import (
     setpoint_value,
 )
 from .regulation import (
+    OFFSET_MAX,
+    OFFSET_MIN,
     REGULATION_INTERVAL,
     next_offset,
     stove_setpoint,
@@ -207,7 +209,8 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         if last is not None:
             if (t := last.attributes.get(ATTR_TEMPERATURE)) is not None:
                 self._zone_target = float(t)
-            self._offset = float(last.attributes.get(ATTR_OFFSET, 0.0))
+            # Plafonné : une correction restaurée d'avant la 0.2.1 (±4) dépasserait.
+            self._offset = min(OFFSET_MAX, max(OFFSET_MIN, float(last.attributes.get(ATTR_OFFSET, 0.0))))
         if self._zone_target is None:
             self._zone_target = self.coordinator.data.target_temperature
         self.async_on_remove(
