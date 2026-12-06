@@ -167,6 +167,11 @@
       "reset_alarm": {
         "name": "Reset alarm"
       }
+    },
+    "switch": {
+      "ha_control": {
+        "name": "HA control"
+      }
     }
   },
   "options": {

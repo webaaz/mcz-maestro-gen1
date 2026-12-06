@@ -31,6 +31,12 @@ _LOGGER = logging.getLogger(__name__)
 type MaestroConfigEntry = ConfigEntry[MaestroCoordinator]
 
 
+CONTROL_DISABLED_MESSAGE = (
+    "Pilotage par Home Assistant coupé : utilise l'appli MCZ, ou réactive "
+    "l'interrupteur « Pilotage par Home Assistant »"
+)
+
+
 class MaestroCoordinator(DataUpdateCoordinator[MaestroInfo]):
     """Lit l'état du poêle à un rythme adaptatif.
 
@@ -62,6 +68,9 @@ class MaestroCoordinator(DataUpdateCoordinator[MaestroInfo]):
         # Thermostat (renseigné par la plateforme climate, utilisé par le
         # bouton Boost).
         self.climate: Any = None
+        # Interrupteur « Pilotage par Home Assistant » : coupé, plus aucune
+        # écriture vers le poêle (l'appli MCZ reprend la main), lecture seule.
+        self.control_enabled: bool = True
         # Dernière variation de la sonde sans fil (télécommande), pour l'alerte.
         self.remote_probe_changed_at: datetime | None = None
         # Heure de la dernière extinction vue ou demandée (garde-fou rallumage).
@@ -94,6 +103,8 @@ class MaestroCoordinator(DataUpdateCoordinator[MaestroInfo]):
 
     async def async_send_command(self, param: int, value: int) -> None:
         """Envoie une commande, laisse le poêle l'appliquer, puis relit."""
+        if not self.control_enabled:
+            raise HomeAssistantError(CONTROL_DISABLED_MESSAGE)
         try:
             await self.transport.async_write(param, value)
         except MaestroError as err:

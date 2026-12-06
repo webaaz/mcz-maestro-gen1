@@ -167,6 +167,11 @@
       "reset_alarm": {
         "name": "Acquitter l'alarme"
       }
+    },
+    "switch": {
+      "ha_control": {
+        "name": "Pilotage par Home Assistant"
+      }
     }
   },
   "options": {

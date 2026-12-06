@@ -83,7 +83,7 @@ from .const import (
     DEFAULT_BOOST_DELTA,
     DOMAIN,
 )
-from .coordinator import MaestroConfigEntry, MaestroCoordinator
+from .coordinator import CONTROL_DISABLED_MESSAGE, MaestroConfigEntry, MaestroCoordinator
 from .entity import MaestroEntity
 from .protocol import (
     PARAM_ECO,
@@ -331,7 +331,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         extinction, ou extinction encore en cours), None sinon.
         """
         self._cancel_relight()
-        if not self._enabled or self.is_boosting:
+        if not self._enabled or self.is_boosting or not self.coordinator.control_enabled:
             return None
         if self.coordinator.data.is_burning:
             return None  # en chauffe (lecture de moins de 5 min) : rien à faire
@@ -360,7 +360,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         pendant l'allumage, la veille ou l'extinction, la zone ne reflète pas
         la consigne et corriger ferait dériver la correction.
         """
-        if self._zone_target is None:
+        if self._zone_target is None or not self.coordinator.control_enabled:
             return
         info = self.coordinator.data
         if not info.is_burning:
@@ -409,6 +409,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         délai anti-rallumage, avec un avertissement). Une extinction en cours
         n'est jamais interrompue.
         """
+        self._require_control()
         info = self.coordinator.data
         if info.is_shutting_down_or_off and info.state_code != 0:
             raise HomeAssistantError(
@@ -477,6 +478,11 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
 
     async def _async_boost_timer_fired(self, _now: datetime) -> None:
         self._boost_unsub = None
+        if not self.coordinator.control_enabled:
+            # Pilotage coupé (p. ex. boost restauré au redémarrage) : rien
+            # n'est envoyé, on oublie simplement le boost.
+            self.async_control_disabled()
+            return
         await self.async_stop_boost()
 
     @callback
@@ -522,6 +528,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         info = self.coordinator.data
         attrs: dict[str, Any] = {
+            "ha_control": self.coordinator.control_enabled,
             ATTR_STOVE_SETPOINT: info.target_temperature,
             ATTR_STOVE_PROBE: info.ambient_temperature,
         }
@@ -542,7 +549,34 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
 
     # --- Commandes -----------------------------------------------------------
 
+    def _require_control(self) -> None:
+        if not self.coordinator.control_enabled:
+            raise HomeAssistantError(CONTROL_DISABLED_MESSAGE)
+
+    @callback
+    def async_control_disabled(self) -> None:
+        """Pilotage coupé : on oublie boost et rallumage, sans rien envoyer.
+
+        Le poêle reste dans l'état où il est ; l'appli MCZ reprend la main.
+        """
+        self._cancel_relight()
+        if self.is_boosting:
+            self._cancel_boost_timer()
+            self.boost_until = None
+            if self._boost_base is not None and self._zone_mode:
+                self._zone_target = self._boost_base
+            self._boost_base = None
+            self._enabled = self._boost_prev_enabled
+        if self._zone_mode:
+            self._offset = 0.0
+        self._log(
+            "Pilotage par Home Assistant coupé : plus aucune commande envoyée, "
+            "l'appli MCZ a la main"
+        )
+        self._notify_listeners()
+
     async def async_set_temperature(self, **kwargs: Any) -> None:
+        self._require_control()
         previous = self.target_temperature
         if (temperature := kwargs.get(ATTR_TEMPERATURE)) is not None:
             temperature = float(temperature)
@@ -573,6 +607,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         """Interrupteur général, manœuvré depuis HA."""
+        self._require_control()
         if self.is_boosting:
             self._boost_prev_off = False
             if hvac_mode == HVACMode.OFF:
@@ -601,6 +636,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
             )
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
+        self._require_control()
         if preset_mode == PRESET_BOOST:
             await self.async_start_boost(BOOST_MINUTES)
             return
