@@ -102,7 +102,6 @@ async def test_regulation_step_is_explained(hass: HomeAssistant, debug, mock_get
     ("case", "reason"),
     [
         ("off", "poêle pas en chauffe"),
-        ("eco", "mode éco"),
         ("no_sensor", "aucun thermomètre"),
         ("control_off", "pilotage coupé"),
     ],
@@ -113,12 +112,6 @@ async def test_skipped_regulation_says_why(
     entry, entity_id = await _setup_zone(hass)
     if case == "off":
         mock_get_info.return_value = _info(info_frame, code=0)
-    elif case == "eco":
-        parts = info_frame.split("|")
-        parts[23] = "01"
-        from custom_components.mcz_maestro_gen1.protocol import decode_info
-
-        mock_get_info.return_value = decode_info("|".join(parts))
     elif case == "no_sensor":
         hass.states.async_set(ZONE[0], "unavailable")
         hass.states.async_set(ZONE[1], "unknown")

@@ -5,8 +5,10 @@ from __future__ import annotations
 import pytest
 
 from custom_components.mcz_maestro_gen1.regulation import (
+    eco_stove_setpoint,
     next_offset,
     stove_setpoint,
+    zone_demand,
     zone_mean,
 )
 
@@ -41,6 +43,37 @@ def test_next_offset(offset, target, zone, expected):
 )
 def test_stove_setpoint(target, offset, expected):
     assert stove_setpoint(target, offset) == expected
+
+
+@pytest.mark.parametrize(
+    ("previous", "target", "zone", "expected"),
+    [
+        (False, 21.0, 20.0, True),  # consigne − 1 °C : chauffe
+        (False, 21.0, 19.2, True),
+        (True, 21.0, 21.0, False),  # consigne atteinte : arrêt
+        (True, 21.0, 22.5, False),
+        (True, 21.0, 20.5, True),  # entre les deux : décision gardée
+        (False, 21.0, 20.5, False),
+        (False, 21.0, 20.01, False),
+    ],
+)
+def test_zone_demand(previous, target, zone, expected):
+    assert zone_demand(previous, target, zone) is expected
+
+
+@pytest.mark.parametrize(
+    ("demand", "target", "probe", "expected"),
+    [
+        (True, 21.0, 20.0, 23.0),  # consigne + 2
+        (True, 21.0, 22.0, 23.5),  # sonde + 1,5 si plus haut
+        (True, 21.0, 22.2, 24.0),  # au demi-degré supérieur
+        (True, 25.0, 20.0, 26.0),  # au plus 26 °C
+        (False, 21.0, 20.0, 16.0),  # arrêt : 16 °C
+        (False, 17.0, 15.0, 16.0),
+    ],
+)
+def test_eco_stove_setpoint(demand, target, probe, expected):
+    assert eco_stove_setpoint(demand, target, probe) == expected
 
 
 def test_zone_mean():

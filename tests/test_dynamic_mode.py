@@ -36,7 +36,7 @@ async def test_manual_mode_is_switched_back_to_dynamic(
 ):
     entry, ids, _ = await _setup(hass, mock_get_info, info_frame)
     logbook = _logbook(hass)
-    stove = FakeStove(info_frame, mock_get_info, dynamic=False)
+    stove = FakeStove(info_frame, mock_get_info, dynamic=False, eco=False)
     await _read(hass, entry, stove)
     assert stove.sent == [DYNAMIC_ON]
     assert stove.dynamic
@@ -52,7 +52,7 @@ async def test_dynamic_mode_imposed_even_with_thermostat_off(
     hass: HomeAssistant, mock_get_info, info_frame
 ):
     entry, ids, _ = await _setup(hass, mock_get_info, info_frame, code=0)
-    stove = FakeStove(info_frame, mock_get_info, code=0)
+    stove = FakeStove(info_frame, mock_get_info, code=0, eco=False)
     with patch(WRITE, side_effect=stove.write):
         await hass.services.async_call(
             "climate", "set_hvac_mode",
@@ -68,7 +68,7 @@ async def test_dynamic_mode_not_imposed_when_control_off(
 ):
     entry, ids, sw = await _setup(hass, mock_get_info, info_frame)
     await _switch(hass, sw, False)
-    stove = FakeStove(info_frame, mock_get_info, dynamic=False, power=3)
+    stove = FakeStove(info_frame, mock_get_info, dynamic=False, power=3, eco=False)
     await _read(hass, entry, stove)
     assert stove.sent == []  # l'appli MCZ a la main : manuel respecté
 
@@ -78,7 +78,7 @@ async def test_dynamic_mode_imposed_when_control_back_on(
 ):
     entry, ids, sw = await _setup(hass, mock_get_info, info_frame)
     await _switch(hass, sw, False)
-    stove = FakeStove(info_frame, mock_get_info, dynamic=False, power=3)
+    stove = FakeStove(info_frame, mock_get_info, dynamic=False, power=3, eco=False)
     await _read(hass, entry, stove)
     with patch(WRITE, side_effect=stove.write):
         await _switch(hass, sw, True)
@@ -91,7 +91,7 @@ async def test_dynamic_mode_not_imposed_during_alarm(
     hass: HomeAssistant, mock_get_info, info_frame
 ):
     entry, ids, _ = await _setup(hass, mock_get_info, info_frame)
-    stove = FakeStove(info_frame, mock_get_info, code=51, dynamic=False)
+    stove = FakeStove(info_frame, mock_get_info, code=51, dynamic=False, eco=False)
     await _read(hass, entry, stove)
     assert stove.sent == []
 
@@ -101,7 +101,7 @@ async def test_stove_refusing_dynamic_mode_is_reported_once(
 ):
     entry, ids, _ = await _setup(hass, mock_get_info, info_frame)
     logbook = _logbook(hass)
-    stove = FakeStove(info_frame, mock_get_info, dynamic=False, accepts_dynamic=False)
+    stove = FakeStove(info_frame, mock_get_info, dynamic=False, accepts_dynamic=False, eco=False)
     with caplog.at_level(logging.WARNING):
         await _read(hass, entry, stove)
     assert stove.sent == [DYNAMIC_ON]

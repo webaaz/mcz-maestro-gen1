@@ -36,6 +36,12 @@ Testée sur un MCZ Loop Air (Maestro 1).
     pilotée : c'est le **mode dynamique** du poêle qui la choisit, et
     l'intégration l'impose quand elle pilote (un poêle repassé en manuel est
     remis en dynamique, avec un avertissement s'il refuse) ;
+  - en **Éco avec régulation de zone** (0.3.0), ce sont les thermomètres qui
+    décident : arrêt quand la zone atteint la consigne, chauffe quand elle est
+    descendue de 1 °C en dessous ; la consigne envoyée passe au-dessus ou en
+    dessous de la sonde du poêle, qui exécute (Eco stop). Pas d'allumage si la
+    zone est déjà chaude, arrêt de secours si le poêle chauffe encore 45 min
+    après une décision d'arrêt ;
   - rallumage automatique quand un planning envoie une consigne (thermostat
     sur Chauffe), avec un délai minimal après une extinction normale (pas
     après un arrêt sur alarme), conservé aux redémarrages de HA. N'envoyez pas
@@ -149,7 +155,10 @@ Assistant thermometers (setpoint correction only; keep the stove in dynamic
 mode, power is never set: the integration enforces the stove's dynamic mode
 while in control), 16–26 °C in zone mode,
 automatic relight when a schedule sends a setpoint (do not send `hvac_mode`
-from Scheduler), setpoint correction capped at ±2 °C;
+from Scheduler), setpoint correction capped at ±2 °C; in Eco with zone
+regulation (0.3.0) the thermometers decide: stop at the target, heat again
+1 °C below, the stove setpoint being moved above or below its own probe (no
+useless ignition, safety shutdown after 45 min);
 an **"HA control" kill switch** (off = the integration sends nothing at
 all, read-only, the MCZ app is in charge; back on = control resumes at once:
 target re-sent, stove relit if the thermostat is on Heat);

@@ -572,19 +572,20 @@ Tests : `test_climate_zone.py::test_offset_capped_at_two_degrees`,
 
 ### RM-43 — Régulation seulement en chauffe réelle
 
-- **Étant donné** le poêle éteint, en allumage, en mode éco, ou sans
+- **Étant donné** le poêle éteint, en allumage, en veille, ou sans
   thermomètre disponible
 - **Quand** le pas de régulation arrive
-- **Alors** la correction ne bouge pas et rien n'est envoyé
+- **Alors** la correction ne bouge pas et rien n'est envoyé (en mode éco, la
+  zone décide : RM-66)
 
 Tests : `test_climate_zone.py::test_no_regulation_when_stove_off`,
 `test_climate_zone.py::test_no_regulation_without_sensors`,
-`test_climate_zone.py::test_no_regulation_unless_actually_heating`,
-`test_climate_zone.py::test_correction_frozen_in_eco_mode`
+`test_climate_zone.py::test_no_regulation_unless_actually_heating`
 
 ### RM-44 — La régulation ne fait que corriger la consigne
 
-- **Étant donné** une zone très froide ou très chaude
+- **Étant donné** une zone très froide ou très chaude, hors mode éco (en mode
+  éco, la zone décide de chauffer ou d'arrêter : RM-66 à RM-70)
 - **Quand** la régulation agit
 - **Alors** elle n'allume pas, n'éteint pas et ne touche pas au mode éco
 
@@ -595,7 +596,8 @@ Tests : `test_climate_zone.py::test_regulation_never_turns_stove_on_or_off`,
 
 - **Étant donné** une correction accumulée
 - **Quand** l'utilisateur ou un créneau fixe une nouvelle consigne
-- **Alors** la correction repart de zéro
+- **Alors** la correction repart de zéro (en mode éco, pas de correction :
+  RM-67)
 
 Tests : `test_climate_zone.py::test_new_target_resets_offset`
 
@@ -608,6 +610,92 @@ Tests : `test_climate_zone.py::test_new_target_resets_offset`
 
 Tests : `test_climate_zone.py::test_restores_target_and_offset`,
 `test_ha_control.py::test_restored_offset_is_capped`
+
+### RM-66 — En mode éco, la zone décide de chauffer ou d'arrêter
+
+- **Étant donné** des thermomètres de zone, le poêle en mode éco, le
+  thermostat sur Chauffe et le pilotage par HA actif (analyse du 07/12 : la
+  sonde du poêle, au ras du sol, plafonne vers 20,5 °C quand les pièces
+  montent à 23 °C ; on ne peut pas la laisser décider)
+- **Quand** la zone atteint la consigne, ou descend d'1 °C sous la consigne
+- **Alors** HA décide « arrêt » (zone ≥ consigne) ou « chauffe » (zone ≤
+  consigne − 1 °C) ; entre les deux, la dernière décision est gardée
+  (hystérésis de 1 °C) ; sans décision connue (démarrage de
+  HA), elle est déduite du poêle (en chauffe ou non)
+
+Tests : `test_regulation.py::test_zone_demand`,
+`test_zone_eco.py::test_cold_zone_asks_for_heat`,
+`test_zone_eco.py::test_warm_zone_asks_for_stop`,
+`test_zone_eco.py::test_between_thresholds_keeps_decision`,
+`test_zone_eco.py::test_first_decision_follows_stove`
+
+### RM-67 — Consigne envoyée au poêle en mode éco
+
+- **Étant donné** la décision de RM-66
+- **Quand** elle change
+- **Alors** « chauffe » envoie une consigne haute, au-dessus de la sonde du
+  poêle : max(consigne + 2 ; sonde + 1,5), au demi-degré, au plus 26 °C (le
+  mode dynamique chauffe alors à fond ; si HA disparaît, le poêle finit par
+  s'arrêter seul) ; « arrêt » envoie 16 °C, sous la sonde (puissance 1 puis
+  Eco stop, environ 25 min plus tard) ; la correction de zone (RM-40 à RM-42)
+  ne sert pas en mode éco
+
+Tests : `test_regulation.py::test_eco_stove_setpoint`,
+`test_zone_eco.py::test_cold_zone_asks_for_heat`,
+`test_zone_eco.py::test_warm_zone_asks_for_stop`,
+`test_zone_eco.py::test_high_setpoint_stays_above_probe`
+
+### RM-68 — Décision réévaluée à chaque mesure
+
+- **Étant donné** le mode éco piloté par la zone (RM-66)
+- **Quand** un thermomètre ou une porte de la zone change, qu'une lecture du
+  poêle arrive, ou qu'une nouvelle consigne est fixée
+- **Alors** la décision est réévaluée tout de suite (pas toutes les 15 min) ;
+  une consigne n'est écrite que si la décision change, ou si le poêle n'a pas
+  la consigne de la décision en cours (« chauffe » avec une consigne qui
+  n'est plus au-dessus de sa sonde, « arrêt » avec une consigne au-dessus de
+  16 °C)
+
+Tests : `test_zone_eco.py::test_sensor_change_triggers_decision`,
+`test_zone_eco.py::test_new_target_triggers_decision`,
+`test_zone_eco.py::test_no_write_when_nothing_changes`,
+`test_zone_eco.py::test_high_setpoint_stays_above_probe`
+
+### RM-69 — Pas d'allumage inutile
+
+- **Étant donné** le mode éco piloté par la zone et le poêle éteint (pas en
+  veille)
+- **Quand** un créneau, le thermostat, la reprise du pilotage ou un
+  rallumage différé demande la chauffe
+- **Alors** le poêle n'est allumé que si la zone a besoin de chauffe (sinon
+  il repartirait aussitôt en Eco stop : allumage gaspillé du 07/12 à 01:06) ;
+  dès que la zone le demande, il est allumé, délai minimal compris (RM-24)
+
+Tests : `test_zone_eco.py::test_no_ignition_when_zone_warm`,
+`test_zone_eco.py::test_delayed_relight_skipped_when_zone_warm`,
+`test_zone_eco.py::test_cold_zone_lights_stove_that_is_off`,
+`test_zone_eco.py::test_cold_zone_respects_restart_delay`
+
+### RM-70 — Arrêt de secours
+
+- **Étant donné** la décision « arrêt » (RM-66)
+- **Quand** le poêle est encore en chauffe 45 min après la décision, ou après
+  être reparti seul pendant un « arrêt » (sonde descendue sous 16 °C)
+- **Alors** HA l'éteint (commande d'extinction, délai minimal ensuite) et
+  l'écrit dans le journal
+
+Tests : `test_zone_eco.py::test_stove_still_burning_is_turned_off`,
+`test_zone_eco.py::test_stove_stopping_in_time_is_left_alone`
+
+### RM-71 — Hors du pilotage par la zone
+
+- **Étant donné** le mode éco avec des thermomètres de zone
+- **Quand** le pilotage par HA est coupé, le thermostat est sur Arrêt, un
+  boost est en cours ou aucun thermomètre n'est disponible
+- **Alors** la zone ne décide rien et rien n'est envoyé (le boost garde sa
+  consigne, RM-33)
+
+Tests : `test_zone_eco.py::test_nothing_sent_when_not_driving`
 
 ## 9. Coupe-circuit « Pilotage par Home Assistant »
 

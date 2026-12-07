@@ -9,7 +9,10 @@ Deux façons de mesurer :
   (voir regulation.py).
 
 Presets :
-- Éco : Eco stop du poêle (il s'arrête/rallume seul autour de la consigne) ;
+- Éco : Eco stop du poêle. Avec des thermomètres de zone (0.3.0), c'est la
+  zone qui décide de chauffer ou d'arrêter (hystérésis 1 °C) ; la consigne
+  envoyée place la sonde du poêle sous ou au-dessus de la consigne, et le
+  poêle exécute (RM-66 à RM-71) ;
 - Confort : le poêle tourne en continu et choisit lui-même sa puissance
   (mode dynamique, réglé au poêle) ; HA ne fait que corriger sa consigne
   d'après la zone. Aucune commande de puissance n'est envoyée ;
@@ -32,7 +35,9 @@ Marche/arrêt : le thermostat est l'interrupteur général.
 - Alarme : le thermostat passe en Arrêt (planning suspendu, boost annulé),
   pour qu'aucun créneau ne rallume un poêle à vérifier (brasero plein de
   granulés après un échec d'allumage…). On le remet en Chauffe à la main.
-La régulation de zone n'allume ni n'éteint jamais le poêle.
+Hors mode éco, la régulation de zone n'allume ni n'éteint jamais le poêle.
+En mode éco, la zone peut l'allumer s'il est éteint (délai minimal respecté),
+et l'éteint s'il chauffe encore 45 min après une décision d'arrêt.
 
 Mode dynamique : quand HA pilote (coupe-circuit allumé, pas d'alarme), un
 poêle vu en mode manuel est remis en dynamique (profil 149 = 1) ; s'il refuse,
@@ -44,6 +49,7 @@ sont restaurés (rallumage immédiat si son heure est passée pendant l'arrêt).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timedelta
 from typing import Any
@@ -105,13 +111,16 @@ from .protocol import (
     setpoint_value,
 )
 from .regulation import (
+    ECO_STOP_TIMEOUT,
     OFFSET_MAX,
     OFFSET_MIN,
     REGULATION_INTERVAL,
     STOVE_SETPOINT_MAX,
     STOVE_SETPOINT_MIN,
+    eco_stove_setpoint,
     next_offset,
     stove_setpoint,
+    zone_demand,
     zone_mean,
 )
 
@@ -125,6 +134,7 @@ ATTR_OFFSET = "regulation_offset"
 ATTR_STOVE_SETPOINT = "stove_setpoint"
 ATTR_STOVE_PROBE = "stove_probe_temperature"
 ATTR_ZONE_SENSORS = "zone_sensors"
+ATTR_ZONE_DEMAND = "zone_demand"  # mode éco : "heat" ou "stop"
 ATTR_BOOST_UNTIL = "boost_until"
 ATTR_BOOST_BASE = "boost_base_target"
 ATTR_BOOST_PREV_ECO = "boost_previous_eco"
@@ -166,6 +176,13 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         super().__init__(coordinator, "climate")
         coordinator.climate = self
         self._zone_sensors = zone_sensors
+        # Mode éco piloté par la zone (RM-66 à RM-71).
+        self._demand: bool | None = None  # True = chauffe, False = arrêt
+        self._stop_deadline: datetime | None = None  # arrêt de secours (RM-70)
+        self._eco_sent: float | None = None  # dernière consigne envoyée par la zone
+        self._removed = False  # entité retirée : plus aucune action différée
+        self._zone_ignition_at: datetime | None = None  # dernier allumage demandé
+        self._drive_lock = asyncio.Lock()
         self._zone_target: float | None = None
         self._offset = 0.0
         # Boost (voir async_start_boost).
@@ -226,6 +243,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
             self._restore_relight(last.attributes)
         self.async_on_remove(self._cancel_boost_timer)
         self.async_on_remove(self._cancel_relight)
+        self.async_on_remove(self._mark_removed)
         if not self._zone_mode:
             return
         if last is not None:
@@ -275,6 +293,10 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         )
 
     @callback
+    def _mark_removed(self) -> None:
+        self._removed = True
+
+    @callback
     def _cancel_boost_timer(self) -> None:
         if self._boost_unsub is not None:
             self._boost_unsub()
@@ -283,6 +305,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
     @callback
     def _async_zone_changed(self, event: Event[EventStateChangedData]) -> None:
         self.async_write_ha_state()
+        self._schedule_eco_drive()
 
     def _log(self, message: str) -> None:
         """Entrée dans le journal de bord (logbook) de Home Assistant."""
@@ -318,6 +341,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         self._last_running = running
         self._check_dynamic_mode()
         super()._handle_coordinator_update()
+        self._schedule_eco_drive()
 
     # --- Mode dynamique --------------------------------------------------------
 
@@ -427,6 +451,11 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
             return None
         if self.coordinator.data.is_burning:
             return None  # en chauffe (lecture de moins de 5 min) : rien à faire
+        if self._eco_driving and self._decide() is False:
+            # Zone déjà chaude : un allumage repartirait aussitôt en Eco stop
+            # (RM-69). La zone rallumera le poêle quand elle en aura besoin.
+            _LOGGER.debug("Pas d'allumage (%s) : la zone n'a pas besoin de chauffe", reason)
+            return None
         await self.coordinator.async_refresh()  # ne pas décider sur un état vieux de 30 min
         info = self.coordinator.data
         now = dt_util.utcnow()
@@ -457,11 +486,15 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
     async def _async_regulate(self, _now: datetime | None = None) -> None:
         """Un pas de régulation (appelé toutes les 15 min).
 
-        Uniquement en combustion établie (puissance 1 à 5), et pas en Eco stop :
-        pendant l'allumage, la veille ou l'extinction, la zone ne reflète pas
-        la consigne et corriger ferait dériver la correction.
+        Uniquement en combustion établie (puissance 1 à 5) : pendant
+        l'allumage, la veille ou l'extinction, la zone ne reflète pas la
+        consigne et corriger ferait dériver la correction. En mode éco, la
+        correction n'est pas intégrale : c'est l'écart sonde du poêle / zone.
         """
         if self._zone_target is None:
+            return
+        if self._eco_driving:
+            await self._async_drive_eco()
             return
         if not self.coordinator.control_enabled:
             _LOGGER.debug("Régulation ignorée : pilotage coupé")
@@ -470,15 +503,15 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         if not info.is_burning:
             _LOGGER.debug("Régulation ignorée : poêle pas en chauffe (état %s)", info.state)
             return
-        if info.eco_mode:
-            # Eco stop : le poêle s'arrête/rallume seul autour de la consigne ;
-            # corriger se battrait avec son hystérésis. Correction gelée.
-            _LOGGER.debug("Régulation ignorée : mode éco (correction gelée)")
-            return
         zone = self._zone_temperature()
         if zone is None:
             _LOGGER.debug("Régulation ignorée : aucun thermomètre disponible")
             return  # aucun thermomètre disponible : on ne touche à rien
+        if info.eco_mode:
+            # Mode éco hors pilotage par la zone (thermostat sur Arrêt, boost) :
+            # pas de correction intégrale, elle se battrait avec l'Eco stop.
+            _LOGGER.debug("Régulation ignorée : mode éco sans pilotage par la zone")
+            return
         before = self._offset
         self._offset = next_offset(self._offset, self._zone_target, zone)
         _LOGGER.debug(
@@ -492,6 +525,118 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         await self._async_apply_stove_setpoint()
         self.async_write_ha_state()
 
+    # --- Mode éco piloté par la zone (RM-66 à RM-71) ---------------------------
+
+    @property
+    def _eco_driving(self) -> bool:
+        """La zone décide-t-elle de chauffer ou d'arrêter ?"""
+        return (
+            self._zone_mode
+            and self._zone_target is not None
+            and self.coordinator.control_enabled
+            and bool(self._enabled)
+            and not self.is_boosting
+            and self.coordinator.data.eco_mode
+        )
+
+    def _decide(self) -> bool | None:
+        """Décision chauffe/arrêt d'après la zone (None sans thermomètre)."""
+        zone = self._zone_temperature()
+        if zone is None or self._zone_target is None:
+            return None
+        previous = self._demand
+        if previous is None:  # démarrage de HA : on garde ce que fait le poêle
+            previous = self.coordinator.data.is_heating
+        return zone_demand(previous, self._zone_target, zone)
+
+    @callback
+    def _schedule_eco_drive(self) -> None:
+        if self.hass is not None and self._eco_driving:
+            self.hass.async_create_task(self._async_drive_eco())
+
+    async def _async_drive_eco(self) -> None:
+        """Réévalue la décision et l'applique (RM-66 à RM-70)."""
+        async with self._drive_lock:
+            if self._removed or not self._eco_driving:
+                return
+            demand = self._decide()
+            if demand is None:
+                _LOGGER.debug("Mode éco : aucun thermomètre disponible, rien n'est décidé")
+                return
+            assert self._zone_target is not None
+            info = self.coordinator.data
+            changed = demand != self._demand
+            if changed:
+                self._log(
+                    f"Zone à {self._zone_temperature()} °C pour {self._zone_target} °C : "
+                    + ("chauffe" if demand else "arrêt (Eco stop)")
+                )
+            self._demand = demand
+            self._offset = 0.0
+            try:
+                await self._async_apply_eco_setpoint(demand, changed)
+                if demand:
+                    self._stop_deadline = None
+                    await self._async_light_for_zone()
+                else:
+                    await self._async_check_stop_deadline()
+            except HomeAssistantError as err:
+                _LOGGER.warning("Pilotage du poêle par la zone impossible : %s", err)
+            self.async_write_ha_state()
+
+    async def _async_light_for_zone(self) -> None:
+        """Zone froide, poêle éteint : allumage, au plus une demande toutes
+        les 15 min (un poêle qui ne réagit pas n'est pas harcelé, RM-62)."""
+        if not self.coordinator.data.is_off:
+            self._zone_ignition_at = None
+            return
+        if self._relight_at is not None:
+            return  # rallumage différé déjà programmé (délai minimal)
+        now = dt_util.utcnow()
+        if self._zone_ignition_at is not None and now - self._zone_ignition_at < RELIGHT_RETRY:
+            return
+        self._zone_ignition_at = now
+        await self._async_ensure_running("zone froide")
+
+    async def _async_apply_eco_setpoint(self, demand: bool, changed: bool) -> None:
+        assert self._zone_target is not None
+        info = self.coordinator.data
+        current = info.target_temperature
+        if demand:
+            stale = current <= info.ambient_temperature  # il s'arrêterait seul
+        else:
+            stale = current > STOVE_SETPOINT_MIN
+        if not (changed or stale):
+            return
+        wanted = eco_stove_setpoint(demand, self._zone_target, info.ambient_temperature)
+        if round(wanted * 2) == round(current * 2):
+            return
+        if not changed and wanted == self._eco_sent:
+            # Déjà envoyée et pas appliquée (signalé par RM-62) : on ne la
+            # renvoie pas à chaque lecture, seulement au prochain changement.
+            return
+        self._eco_sent = wanted
+        await self.coordinator.async_send_command(PARAM_SETPOINT, setpoint_value(wanted))
+
+    async def _async_check_stop_deadline(self) -> None:
+        """Arrêt décidé mais poêle toujours en chauffe 45 min après : extinction."""
+        info = self.coordinator.data
+        if not info.is_burning:
+            self._stop_deadline = None
+            return
+        now = dt_util.utcnow()
+        if self._stop_deadline is None:
+            self._stop_deadline = now + ECO_STOP_TIMEOUT
+            return
+        if now < self._stop_deadline:
+            return
+        self._stop_deadline = None
+        self._log(
+            "Poêle toujours en chauffe 45 min après la décision d'arrêt : extinction"
+        )
+        self.coordinator.last_shutdown = now
+        await self.coordinator.async_send_command(PARAM_POWER, POWER_OFF)
+
     async def _async_apply_stove_setpoint(self) -> None:
         assert self._zone_target is not None
         wanted = stove_setpoint(self._zone_target, self._offset)
@@ -504,6 +649,9 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         temperature = min(self.max_temp, max(self.min_temp, round(temperature * 2) / 2))
         if self._zone_mode:
             self._zone_target = temperature
+            if self._eco_driving:
+                await self._async_drive_eco()  # la zone décide (RM-68)
+                return
             await self._async_apply_stove_setpoint()
             return
         value = setpoint_value(temperature)
@@ -663,6 +811,8 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         if self._zone_mode:
             attrs[ATTR_OFFSET] = self._offset
             attrs[ATTR_ZONE_SENSORS] = self._zone_sensors
+            if self._eco_driving and self._demand is not None:
+                attrs[ATTR_ZONE_DEMAND] = "heat" if self._demand else "stop"
         return attrs
 
     # --- Commandes -----------------------------------------------------------

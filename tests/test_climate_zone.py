@@ -187,19 +187,6 @@ async def test_no_regulation_unless_actually_heating(
     assert hass.states.get(entity_id).attributes["regulation_offset"] == 0.0
 
 
-async def test_correction_frozen_in_eco_mode(hass: HomeAssistant, mock_get_info, info_frame):
-    entry, entity_id = await _setup(hass)
-    parts = info_frame.split("|")
-    parts[23] = "01"  # Eco stop actif, poêle en puissance 5
-    mock_get_info.return_value = decode_info("|".join(parts))
-    await entry.runtime_data.async_refresh()
-    hass.states.async_set(ZONE[0], "15.0")
-    hass.states.async_set(ZONE[1], "15.0")
-    with patch(WRITE, new_callable=AsyncMock) as write:
-        await _entity(hass, entity_id)._async_regulate()
-    write.assert_not_awaited()
-
-
 def _burning(frame: str, power: int = 11, eco: bool = False, code: int | None = None):
     parts = frame.split("|")
     parts[1] = f"{code if code is not None else power:02x}"
