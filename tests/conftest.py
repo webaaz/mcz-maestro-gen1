@@ -26,6 +26,19 @@ def auto_enable_custom_integrations(enable_custom_integrations):
     yield
 
 
+@pytest.fixture(autouse=True)
+def no_real_cloud():
+    """Jamais de vrai réseau : une commande non simulée échoue tout de suite,
+    au lieu d'une résolution DNS qui dépend de la machine (CI)."""
+    import aiohttp
+
+    def _refuse(*args, **kwargs):
+        raise aiohttp.ClientConnectionError("réseau interdit dans les tests")
+
+    with patch("aiohttp.ClientSession.ws_connect", side_effect=_refuse):
+        yield
+
+
 def with_dynamic_mode(frame: str, dynamic: bool = True) -> str:
     """Profil du poêle : dynamique (h18 = h22 = 1) ou manuel (0)."""
     parts = frame.split("|")

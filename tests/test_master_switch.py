@@ -136,8 +136,8 @@ async def test_eco_stop_standby_is_left_alone(
 ):
     entry, cid = await _setup(hass, mock_get_info, info_frame, eco=True)
     stove = FakeStove(info_frame, mock_get_info, code=code, eco=True)
-    await entry.runtime_data.async_refresh()
     with patch(WRITE, side_effect=stove.write):
+        await entry.runtime_data.async_refresh()  # éco + zone : la zone décide
         await _schedule_slot(hass, cid, 21)
     assert not any(p == 34 for p, _ in stove.sent)
 

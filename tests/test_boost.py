@@ -259,8 +259,8 @@ async def test_boost_sends_no_power(
 ):
     entry, ids = setup
     stove = FakeStove(info_frame, mock_get_info, eco=True, power=1)
-    await entry.runtime_data.async_refresh()
     with patch(WRITE, side_effect=stove.write):
+        await entry.runtime_data.async_refresh()  # éco + zone : la zone décide
         await _press(hass, ids["boost"])
         freezer.tick(timedelta(minutes=61))
         async_fire_time_changed(hass)
