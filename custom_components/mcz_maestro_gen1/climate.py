@@ -145,6 +145,9 @@ ATTR_LAST_SHUTDOWN = "last_shutdown"
 
 # Nouvel essai de rallumage quand le poêle est encore en extinction.
 RELIGHT_RETRY = timedelta(minutes=15)
+# Un démarrage du poêle moins de 30 min après un allumage demandé par HA vient
+# de HA ; au-delà, il vient du panneau ou de l'appli (RM-73).
+EXTERNAL_RELIGHT_WINDOW = timedelta(minutes=30)
 
 
 async def async_setup_entry(
@@ -182,6 +185,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         self._eco_sent: float | None = None  # dernière consigne envoyée par la zone
         self._removed = False  # entité retirée : plus aucune action différée
         self._zone_ignition_at: datetime | None = None  # dernier allumage demandé
+        self._ha_ignition_at: datetime | None = None  # dernier allumage par HA (RM-73)
         self._drive_lock = asyncio.Lock()
         self._zone_target: float | None = None
         self._offset = 0.0
@@ -333,15 +337,42 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
             self._on_alarm()
         self._last_alarm = alarm
         running = self._stove_running
-        if running and self._last_running is False and self._enabled is False:
-            self._enabled = True
-            self._log(
-                "Poêle allumé depuis le panneau ou l'appli : thermostat repassé en Chauffe"
-            )
+        if running and self._last_running is False:
+            self._on_stove_started()
         self._last_running = running
         self._check_dynamic_mode()
         super()._handle_coordinator_update()
         self._schedule_eco_drive()
+
+    @callback
+    def _on_stove_started(self) -> None:
+        """Le poêle vient de repartir. Sans allumage récent de HA, la relance
+        vient du panneau ou de l'appli : thermostat sur Chauffe et éco rétabli
+        (RM-73), sauf pilotage coupé, alarme ou boost."""
+        now = dt_util.utcnow()
+        if self._ha_ignition_at is not None and now - self._ha_ignition_at < EXTERNAL_RELIGHT_WINDOW:
+            return  # allumage demandé par HA : le mode choisi dans HA est gardé
+        if self._enabled is False:
+            self._enabled = True
+            self._log(
+                "Poêle allumé depuis le panneau ou l'appli : thermostat repassé en Chauffe"
+            )
+        info = self.coordinator.data
+        if (
+            info.eco_mode
+            or not self.coordinator.control_enabled
+            or info.has_alarm
+            or self.is_boosting
+        ):
+            return
+        self._log("Poêle relancé hors de HA sans le mode éco : retour en éco")
+        self.hass.async_create_task(self._async_restore_eco())
+
+    async def _async_restore_eco(self) -> None:
+        try:
+            await self.coordinator.async_send_command(PARAM_ECO, 1)
+        except HomeAssistantError as err:
+            _LOGGER.warning("Retour du poêle en mode éco impossible : %s", err)
 
     # --- Mode dynamique --------------------------------------------------------
 
@@ -466,6 +497,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
             return None  # déjà en route (ou en alarme : on n'y touche pas)
         elif (when := self.coordinator.restart_allowed_at()) is None:
             self._log(f"Poêle éteint : rallumage ({reason})")
+            self._ha_ignition_at = now
             await self.coordinator.async_send_command(PARAM_POWER, POWER_ON)
             return None
         local = dt_util.as_local(when).strftime("%H:%M")
@@ -551,7 +583,12 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
 
     @callback
     def _schedule_eco_drive(self) -> None:
-        if self.hass is not None and self._eco_driving:
+        if not self._eco_driving:
+            # Hors pilotage (boost, confort…), d'autres écrivent la consigne : à
+            # la reprise, celle de la zone sera renvoyée (RM-72).
+            self._eco_sent = None
+            return
+        if self.hass is not None:
             self.hass.async_create_task(self._async_drive_eco())
 
     async def _async_drive_eco(self) -> None:
@@ -696,6 +733,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         )
         local_end = dt_util.as_local(self.boost_until).strftime("%H:%M")
         self._log(f"Boost jusqu'à {local_end}")
+        self._eco_sent = None  # le boost écrit sa consigne (RM-72)
         self._notify_listeners()
 
         assert self._boost_base is not None
@@ -709,6 +747,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
                 self._log(
                     "Attention : rallumage forcé par le boost peu après une extinction"
                 )
+            self._ha_ignition_at = dt_util.utcnow()
             await self.coordinator.async_send_command(PARAM_POWER, POWER_ON)
         self._notify_listeners()
 

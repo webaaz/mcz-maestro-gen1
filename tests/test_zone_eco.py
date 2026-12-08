@@ -52,12 +52,13 @@ async def _setup(
     probe=20.0,
     code=11,
     setpoint2=42,
+    eco=True,
 ):
     """Consigne de zone 21 °C (reprise de la consigne du poêle, 42 = 21 °C)."""
     hass.states.async_set(ZONE[0], zone[0], {"device_class": "temperature"})
     hass.states.async_set(ZONE[1], zone[1], {"device_class": "temperature"})
     stove = ZoneStove(
-        info_frame, mock_get_info, code=code, eco=True, setpoint2=setpoint2, probe=probe
+        info_frame, mock_get_info, code=code, eco=eco, setpoint2=setpoint2, probe=probe
     )
     options = {"temperature_sensors": ZONE}
     entry = MockConfigEntry(
@@ -329,5 +330,99 @@ async def test_nothing_sent_when_not_driving(
             await _zone(hass, "18.0")
         await entry.runtime_data.async_refresh()
         await _climate(hass, cid)._async_regulate()
+        await hass.async_block_till_done()
+    assert stove.sent == []
+
+
+# --- RM-72 : la zone reprend la main après un boost ----------------------------
+
+
+def _setpoints(stove, since=0):
+    return [value for param, value in stove.sent[since:] if param == 42]
+
+
+async def test_stop_decision_applied_after_boost(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    """07/12 15:10 : fin de boost, décision « arrêt » déjà envoyée avant le
+    boost, consigne restée à 23 °C → arrêt de secours au lieu de l'Eco stop."""
+    entry, stove, cid = await _setup(hass, mock_get_info, info_frame, zone=("19.5", "19.5"))
+    with patch(WRITE, side_effect=stove.write):
+        await _zone(hass, "21.0")
+        assert stove.sent[-1] == (42, 32)  # arrêt : 16 °C
+        await _climate(hass, cid).async_start_boost(60)
+        await hass.async_block_till_done()
+        assert stove.setpoint2 > 32  # le boost a relevé la consigne
+        since = len(stove.sent)
+        await _climate(hass, cid).async_stop_boost()
+        await hass.async_block_till_done()
+    assert stove.eco
+    assert _demand(hass, cid) == STOP
+    assert _setpoints(stove, since)[-1] == 32  # 16 °C renvoyé : Eco stop
+
+
+async def test_heat_decision_applied_after_comfort(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    """Passage par le confort (qui écrit sa propre consigne) puis retour en
+    éco : la consigne haute de la zone est renvoyée."""
+    entry, stove, cid = await _setup(hass, mock_get_info, info_frame, code=46)
+    with patch(WRITE, side_effect=stove.write):
+        await _zone(hass, "19.0")
+        assert stove.sent[-1] == (42, 46)  # chauffe : 23 °C
+        await _call(hass, "set_preset_mode", cid, preset_mode="comfort")
+        stove.set(setpoint2=40, code=11)  # le confort a écrit 20 °C
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+        since = len(stove.sent)
+        await _call(hass, "set_preset_mode", cid, preset_mode="eco")
+        await hass.async_block_till_done()
+    assert _demand(hass, cid) == HEAT
+    assert _setpoints(stove, since)[-1] == 46
+
+
+# --- RM-73 : éco rétabli après une relance hors de HA -----------------------------
+
+
+async def test_external_relight_restores_eco(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    """08/12 : A01 (réservoir vide), relance au panneau, poêle resté en confort."""
+    entry, stove, cid = await _setup(
+        hass, mock_get_info, info_frame, zone=("19.0", "19.0"), code=0, eco=False
+    )
+    with patch(WRITE, side_effect=stove.write):
+        stove.set(code=3)  # rallumé au panneau
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+    assert (41, 1) in stove.sent
+    assert stove.eco
+
+
+async def test_ha_ignition_keeps_chosen_mode(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    """Confort choisi dans HA, poêle allumé par HA : le confort reste."""
+    entry, stove, cid = await _setup(
+        hass, mock_get_info, info_frame, zone=("19.0", "19.0"), code=0, eco=False
+    )
+    with patch(WRITE, side_effect=stove.write):
+        await _call(hass, "set_hvac_mode", cid, hvac_mode="heat")
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+    assert POWER_ON in stove.sent
+    assert (41, 1) not in stove.sent
+
+
+async def test_external_relight_left_alone_when_control_off(
+    hass: HomeAssistant, mock_get_info, info_frame
+):
+    entry, stove, cid = await _setup(
+        hass, mock_get_info, info_frame, zone=("19.0", "19.0"), code=0, eco=False
+    )
+    entry.runtime_data.control_enabled = False
+    with patch(WRITE, side_effect=stove.write):
+        stove.set(code=3)
+        await entry.runtime_data.async_refresh()
         await hass.async_block_till_done()
     assert stove.sent == []

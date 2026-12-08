@@ -697,6 +697,33 @@ Tests : `test_zone_eco.py::test_stove_still_burning_is_turned_off`,
 
 Tests : `test_zone_eco.py::test_nothing_sent_when_not_driving`
 
+### RM-72 — La zone reprend la main après un boost
+
+- **Étant donné** le mode éco piloté par la zone (RM-66) et une consigne
+  écrite par autre chose que la zone (boost, mode confort)
+- **Quand** la zone reprend le pilotage (fin du boost, retour en éco)
+- **Alors** la consigne de la décision en cours est renvoyée si le poêle ne
+  l'a pas, même si la zone l'avait déjà envoyée avant (07/12, fins de boost
+  de 15:10 et 21:21 : décision « arrêt », consigne restée à 23 °C, poêle
+  coupé par l'arrêt de secours 45 min plus tard au lieu de son Eco stop)
+
+Tests : `test_zone_eco.py::test_stop_decision_applied_after_boost`,
+`test_zone_eco.py::test_heat_decision_applied_after_comfort`
+
+### RM-73 — Éco rétabli après une relance hors de HA
+
+- **Étant donné** le pilotage par HA actif, aucune alarme et aucun boost
+- **Quand** le poêle repart sans que HA l'ait allumé (panneau, appli : relance
+  après un échec d'allumage) et qu'il n'est pas en mode éco
+- **Alors** HA le remet en éco et l'inscrit au journal (08/12 : relance au
+  panneau après un A01 réservoir vide, poêle resté en confort, zone sans
+  effet) ; un allumage demandé par HA garde le mode choisi dans HA ; pilotage
+  coupé, rien n'est envoyé (l'appli MCZ garde la main)
+
+Tests : `test_zone_eco.py::test_external_relight_restores_eco`,
+`test_zone_eco.py::test_ha_ignition_keeps_chosen_mode`,
+`test_zone_eco.py::test_external_relight_left_alone_when_control_off`
+
 ## 9. Coupe-circuit « Pilotage par Home Assistant »
 
 ### RM-47 — Actif par défaut
