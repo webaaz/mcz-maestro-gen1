@@ -142,6 +142,7 @@ ATTR_BOOST_PREV_OFF = "boost_previous_off"
 ATTR_BOOST_PREV_ENABLED = "boost_previous_thermostat_on"
 ATTR_RELIGHT_AT = "relight_scheduled_at"
 ATTR_LAST_SHUTDOWN = "last_shutdown"
+ATTR_HA_PRESET = "ha_preset"
 
 # Nouvel essai de rallumage quand le poêle est encore en extinction.
 RELIGHT_RETRY = timedelta(minutes=15)
@@ -186,6 +187,8 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         self._removed = False  # entité retirée : plus aucune action différée
         self._zone_ignition_at: datetime | None = None  # dernier allumage demandé
         self._ha_ignition_at: datetime | None = None  # dernier allumage par HA (RM-73)
+        self._ha_preset: str | None = None  # dernier preset Éco/Confort choisi dans HA (RM-73)
+        self._last_eco: bool | None = None  # mode éco à la lecture précédente (RM-74)
         self._drive_lock = asyncio.Lock()
         self._zone_target: float | None = None
         self._offset = 0.0
@@ -242,7 +245,10 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
             self._enabled = self._stove_running
         self._last_running = self._stove_running
         self._last_alarm = self.coordinator.data.has_alarm
+        self._last_eco = self.coordinator.data.eco_mode
         if last is not None:
+            if (preset := last.attributes.get(ATTR_HA_PRESET)) in (PRESET_ECO, PRESET_COMFORT):
+                self._ha_preset = preset
             self._restore_boost(last.attributes)
             self._restore_relight(last.attributes)
         self.async_on_remove(self._cancel_boost_timer)
@@ -340,6 +346,10 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         if running and self._last_running is False:
             self._on_stove_started()
         self._last_running = running
+        eco = self.coordinator.data.eco_mode
+        if self._last_eco and not eco:
+            self._on_left_eco()
+        self._last_eco = eco
         self._check_dynamic_mode()
         super()._handle_coordinator_update()
         self._schedule_eco_drive()
@@ -347,8 +357,9 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
     @callback
     def _on_stove_started(self) -> None:
         """Le poêle vient de repartir. Sans allumage récent de HA, la relance
-        vient du panneau ou de l'appli : thermostat sur Chauffe et éco rétabli
-        (RM-73), sauf pilotage coupé, alarme ou boost."""
+        vient du panneau ou de l'appli : thermostat sur Chauffe et preset
+        choisi dans HA rétabli, l'éco sans preset connu (RM-73), sauf pilotage
+        coupé, alarme ou boost."""
         now = dt_util.utcnow()
         if self._ha_ignition_at is not None and now - self._ha_ignition_at < EXTERNAL_RELIGHT_WINDOW:
             return  # allumage demandé par HA : le mode choisi dans HA est gardé
@@ -358,21 +369,56 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
                 "Poêle allumé depuis le panneau ou l'appli : thermostat repassé en Chauffe"
             )
         info = self.coordinator.data
+        wanted_eco = self._ha_preset != PRESET_COMFORT
         if (
-            info.eco_mode
+            info.eco_mode == wanted_eco
             or not self.coordinator.control_enabled
             or info.has_alarm
             or self.is_boosting
         ):
             return
-        self._log("Poêle relancé hors de HA sans le mode éco : retour en éco")
-        self.hass.async_create_task(self._async_restore_eco())
+        if wanted_eco:
+            self._log("Poêle relancé hors de HA sans le mode éco : retour en éco")
+        else:
+            self._log("Poêle relancé hors de HA en mode éco : retour en Confort")
+        self.hass.async_create_task(self._async_restore_preset(wanted_eco))
 
-    async def _async_restore_eco(self) -> None:
+    async def _async_restore_preset(self, eco: bool) -> None:
         try:
-            await self.coordinator.async_send_command(PARAM_ECO, 1)
+            await self.coordinator.async_send_command(PARAM_ECO, 1 if eco else 0)
         except HomeAssistantError as err:
-            _LOGGER.warning("Retour du poêle en mode éco impossible : %s", err)
+            _LOGGER.warning("Retour du poêle au preset choisi dans HA impossible : %s", err)
+
+    @callback
+    def _on_left_eco(self) -> None:
+        """Le poêle vient de quitter l'éco : la consigne de la zone remplace
+        celle de la décision éco (16 °C pour un arrêt), sans attendre la
+        combustion (RM-74)."""
+        if (
+            not self._zone_mode
+            or self._zone_target is None
+            or not self.coordinator.control_enabled
+            or not self._enabled
+            or self.is_boosting
+            or self.coordinator.data.has_alarm
+        ):
+            return
+        self.hass.async_create_task(self._async_apply_comfort())
+
+    async def _async_apply_comfort(self) -> None:
+        async with self._drive_lock:
+            if self._removed or self.coordinator.data.eco_mode or self.is_boosting:
+                return
+            self._offset = 0.0
+            self._eco_sent = None
+            self._stop_deadline = None
+            self._log(f"Passage en Confort : consigne {self._zone_target} °C renvoyée")
+            try:
+                await self._async_apply_stove_setpoint()
+                await self._async_ensure_running("passage en Confort")
+            except HomeAssistantError as err:
+                _LOGGER.warning("Consigne de Confort non envoyée : %s", err)
+            self.async_write_ha_state()
 
     # --- Mode dynamique --------------------------------------------------------
 
@@ -832,6 +878,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         info = self.coordinator.data
         attrs: dict[str, Any] = {
             "ha_control": self.coordinator.control_enabled,
+            ATTR_HA_PRESET: self._ha_preset,
             ATTR_STOVE_SETPOINT: info.target_temperature,
             ATTR_STOVE_PROBE: info.ambient_temperature,
         }
@@ -966,6 +1013,7 @@ class MaestroClimate(MaestroEntity, ClimateEntity, RestoreEntity):
         if preset_mode == PRESET_BOOST:
             await self.async_start_boost(BOOST_MINUTES)
             return
+        self._ha_preset = preset_mode  # rétabli après une relance hors de HA (RM-73)
         if self.is_boosting:
             # Choisir Éco/Confort pendant un boost le termine, avec ce mode-là.
             self._boost_prev_eco = preset_mode == PRESET_ECO

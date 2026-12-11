@@ -710,19 +710,47 @@ Tests : `test_zone_eco.py::test_nothing_sent_when_not_driving`
 Tests : `test_zone_eco.py::test_stop_decision_applied_after_boost`,
 `test_zone_eco.py::test_heat_decision_applied_after_comfort`
 
-### RM-73 — Éco rétabli après une relance hors de HA
+### RM-73 — Mode de HA rétabli après une relance hors de HA
 
-- **Étant donné** le pilotage par HA actif, aucune alarme et aucun boost
+- **Étant donné** le pilotage par HA actif, aucune alarme et aucun boost, et
+  le dernier preset choisi dans HA (Éco ou Confort, par l'utilisateur ou un
+  créneau ; conservé au redémarrage de HA)
 - **Quand** le poêle repart sans que HA l'ait allumé (panneau, appli : relance
-  après un échec d'allumage) et qu'il n'est pas en mode éco
-- **Alors** HA le remet en éco et l'inscrit au journal (08/12 : relance au
-  panneau après un A01 réservoir vide, poêle resté en confort, zone sans
-  effet) ; un allumage demandé par HA garde le mode choisi dans HA ; pilotage
-  coupé, rien n'est envoyé (l'appli MCZ garde la main)
+  après un échec d'allumage) et que son mode éco ne correspond pas à ce preset
+- **Alors** HA rétablit le preset choisi dans HA et l'inscrit au journal ;
+  sans preset connu, il remet l'éco (08/12 : relance au panneau après un A01
+  réservoir vide, poêle resté en confort, zone sans effet ; 11/12 : le soir
+  en Confort, une relance au panneau ne doit pas remettre l'Eco stop) ; un
+  allumage demandé par HA garde le mode choisi dans HA ; pilotage coupé, rien
+  n'est envoyé (l'appli MCZ garde la main)
 
 Tests : `test_zone_eco.py::test_external_relight_restores_eco`,
+`test_zone_eco.py::test_external_relight_restores_comfort_chosen_in_ha`,
+`test_zone_eco.py::test_ha_preset_survives_restart`,
 `test_zone_eco.py::test_ha_ignition_keeps_chosen_mode`,
 `test_zone_eco.py::test_external_relight_left_alone_when_control_off`
+
+### RM-74 — Passage en Confort : la consigne de la zone est renvoyée
+
+- **Étant donné** des thermomètres de zone, le pilotage par HA actif, le
+  thermostat sur Chauffe, aucun boost, et le poêle en éco (la zone a pu
+  envoyer 16 °C pour un « arrêt »)
+- **Quand** le poêle quitte le mode éco (preset Confort choisi dans HA ou par
+  un créneau, appli, panneau), même si une consigne arrive en même temps ou
+  est sautée par le planning parce qu'elle n'a pas changé (11/12 : Scheduler
+  lance ses actions sans attendre et saute une consigne déjà affichée)
+- **Alors** la consigne voulue est renvoyée tout de suite, correction remise
+  à zéro, sans attendre la combustion (un poêle en veille à 16 °C ne
+  repartirait jamais) ; si le poêle est éteint (pas en veille), il est
+  rallumé, délai minimal compris (RM-24) ; boost en cours, pilotage coupé ou
+  thermostat sur Arrêt : rien n'est envoyé
+
+Tests : `test_zone_eco.py::test_comfort_resends_zone_target_from_eco_stop`,
+`test_zone_eco.py::test_comfort_and_same_target_sent_together`,
+`test_zone_eco.py::test_comfort_lights_stove_that_is_off`,
+`test_zone_eco.py::test_comfort_respects_restart_delay`,
+`test_zone_eco.py::test_boost_keeps_its_setpoint_when_leaving_eco`,
+`test_zone_eco.py::test_leaving_eco_sends_nothing_when_not_driving`
 
 ## 9. Coupe-circuit « Pilotage par Home Assistant »
 
