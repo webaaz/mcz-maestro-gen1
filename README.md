@@ -1,5 +1,13 @@
 # MCZ Maestro (1re génération) pour Home Assistant
 
+> [!WARNING]
+> Je partage ce projet parce qu'il fonctionne chez moi et qu'il peut en
+> inspirer d'autres, mais il n'est pas encore prévu pour être facilement
+> installé et configuré.
+>
+> *I share this project because it works at home and may inspire others, but
+> it is not yet meant to be easy to install and configure.*
+
 [English below](#english)
 
 Intégration Home Assistant **non officielle** pour les poêles à granulés MCZ
